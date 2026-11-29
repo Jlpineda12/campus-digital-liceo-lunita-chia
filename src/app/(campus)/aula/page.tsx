@@ -5,7 +5,6 @@ import { redirect } from "next/navigation";
 import { CourseDirectory } from "@/components/aula/CourseDirectory";
 import { StudentCourseBoard } from "@/components/aula/StudentCourseBoard";
 import { pillButtonClass } from "@/components/ui/PillButton";
-import { PlatformLogo } from "@/components/ui/PlatformLogo";
 import { TactileCard } from "@/components/ui/TactileCard";
 import { listAulaCoursesForActor } from "@/modules/aula/queries";
 import { getCurrentAcademicContext } from "@/modules/core/academic-structure/queries";
@@ -45,30 +44,27 @@ export default async function AulaHomePage({ searchParams }: { searchParams: Sea
   return (
     <div data-stage={stage} className="grid gap-6">
       <header className="flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-3.5">
-          <PlatformLogo space="aula" size={50} className="shrink-0" />
-          <div>
-            <p className="kicker">
-              {PLATFORM_SPACES.aula.name}
-              {data.viewerGroupLabel
-                ? ` · ${data.viewerGroupLabel}`
-                : ` · ${context.year.name}`}
-            </p>
-            <h1 className="mt-0.5 text-step-3">
-              {actor.role === "GUARDIAN" && data.viewerStudentName
-                ? `Cursos de ${data.viewerStudentName}`
-                : isPrimaria
-                  ? "¡Tus cursos y aventuras!"
-                  : actor.role === "TEACHER"
-                    ? "Mis cursos en Órbita Virtual"
-                    : "Mis cursos"}
-            </h1>
-            <p className="mt-0.5 text-sm text-muted">
-              {isFamily
-                ? "Entra a una materia para ver sus guías, tareas y avisos."
-                : "Publica unidades, materiales y tareas conectadas automáticamente a tu planilla SIEE."}
-            </p>
-          </div>
+        <div>
+          <p className="kicker">
+            {PLATFORM_SPACES.aula.name}
+            {data.viewerGroupLabel
+              ? ` · ${data.viewerGroupLabel}`
+              : ` · ${context.year.name}`}
+          </p>
+          <h1 className="mt-0.5 text-step-3">
+            {actor.role === "GUARDIAN" && data.viewerStudentName
+              ? `Cursos de ${data.viewerStudentName}`
+              : isPrimaria
+                ? "¡Tus cursos y aventuras!"
+                : actor.role === "TEACHER"
+                  ? "Mis cursos en Órbita Virtual"
+                  : "Mis cursos"}
+          </h1>
+          <p className="mt-0.5 text-sm text-muted">
+            {isFamily
+              ? "Entra a una materia para ver sus guías, tareas y avisos."
+              : "Publica unidades, materiales y tareas conectadas automáticamente a tu planilla SIEE."}
+          </p>
         </div>
 
         {isFamily && (

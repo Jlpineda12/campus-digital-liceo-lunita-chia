@@ -67,7 +67,7 @@
 /* Modo logo (Campus): encuadre ajustado, sin destellos ni sombra al piso. */
 .lunita--compact {
   aspect-ratio: 464 / 640;
-  width: auto;
+  width: calc(var(--s) * 0.725);
   height: var(--s);
 }
 .lunita--compact :is(.acc, .lc-spark, .lc-shadow) {
