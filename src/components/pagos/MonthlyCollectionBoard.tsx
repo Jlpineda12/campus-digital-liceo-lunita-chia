@@ -7,7 +7,7 @@ import { Chip } from "@/components/ui/Chip";
 import { pillButtonClass } from "@/components/ui/PillButton";
 import { emitToast } from "@/components/ui/ToastViewport";
 import { copyText } from "./FamilyPayPanel";
-import { PAYMENT_CHANNELS } from "@/db/schema/matriculas";
+import { PAYMENT_CHANNELS } from "@/modules/pagos/channels";
 import { BILLING_STATUS_META, formatCop, PAYMENT_CHANNEL_LABELS } from "@/modules/matriculas/catalog";
 import { recordPaymentAction, type CarteraActionState } from "@/modules/siga/cartera/actions";
 import { BILLING_MONTH_COLUMNS, sanitizeExcelCell } from "@/modules/siga/cartera/calculator";

@@ -26,7 +26,9 @@ export type NavIcon =
   | "admissionPayments"
   | "pensions"
   | "simat"
-  | "paymentSettings";
+  | "paymentSettings"
+  | "credentials"
+  | "mailLog";
 
 export type NavSection = "inicio" | "aula" | "siga" | "admin";
 
@@ -78,6 +80,7 @@ export const RELEASED_MODULES: ReadonlySet<string> = new Set([
   "simat",
   "paymentSettings",
   "credentials",
+  "mailLog",
 ]);
 
 const ALL: readonly Role[] = ["STUDENT", "GUARDIAN", "TEACHER", "COORDINATOR", "ADMIN"];
@@ -101,11 +104,12 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { key: "structure", label: "Estructura académica", short: "Estructura", href: "/admin/estructura", icon: "structure", section: "admin", phase: 2, roles: ["COORDINATOR", "ADMIN"], keywords: "años periodos grados grupos asignaturas" },
   { key: "users", label: "Usuarios y roles", short: "Usuarios", href: "/admin/usuarios", icon: "users", section: "admin", phase: 2, roles: ["ADMIN"], keywords: "estudiantes docentes acudientes" },
   { key: "enrollment", label: "Matrículas 2027", short: "Solicitudes", href: "/admin/matriculas", icon: "enrollment", section: "admin", phase: 4, roles: ["COORDINATOR", "ADMIN"], keywords: "admisiones documentos solicitudes formalizar" },
-  { key: "credentials", label: "Credenciales", short: "Credenciales", href: "/admin/credenciales", icon: "users", section: "admin", phase: 4, roles: ["ADMIN"], keywords: "usuario contraseña clave fichas imprimir exportar inicio de año estudiantes docentes acceso" },
+  { key: "credentials", label: "Credenciales", short: "Credenciales", href: "/admin/credenciales", icon: "credentials", section: "admin", phase: 4, roles: ["ADMIN"], keywords: "usuario contraseña clave fichas imprimir exportar inicio de año estudiantes docentes acceso" },
   { key: "admissionPayments", label: "Pagos de matrícula", short: "Pagos", href: "/admin/matriculas/pagos", icon: "admissionPayments", section: "admin", phase: 4, roles: ["ADMIN"], keywords: "recaudo tesorería pensiones verificar soporte comprobante" },
   { key: "pensions", label: "Cobro mensual de pensiones", short: "Pensiones", href: "/admin/matriculas/pensiones", icon: "pensions", section: "admin", phase: 4, roles: ["ADMIN"], keywords: "cobro mes recordatorio whatsapp mora vencidas recaudo" },
   { key: "simat", label: "Registro SIMAT", short: "SIMAT", href: "/admin/matriculas/simat", icon: "simat", section: "admin", phase: 4, roles: ["ADMIN"], keywords: "ministerio reporte matrícula cargue masivo anexo" },
   { key: "paymentSettings", label: "Medios de pago", short: "Medios de pago", href: "/admin/medios-de-pago", icon: "paymentSettings", section: "admin", phase: 4, roles: ["ADMIN"], keywords: "llave bre-b nequi pse cuenta bancaria wompi" },
+  { key: "mailLog", label: "Bitácora de correos", short: "Correos", href: "/admin/notificaciones", icon: "mailLog", section: "admin", phase: 4, roles: ["COORDINATOR", "ADMIN"], keywords: "avisos enviados fallidos reintentar acudientes email notificaciones" },
   { key: "migration", label: "Migración de datos", short: "Migración", href: "/admin/migracion", icon: "migration", section: "admin", phase: 5, roles: ["ADMIN"], keywords: "importar moodle siga exportar" },
 ];
 
@@ -114,11 +118,20 @@ export const NAV_ITEMS: readonly NavItem[] = [
  * Cada módulo vive en UN solo destino; dentro del destino se navega con
  * pestañas. Así nadie ve más de 4 opciones principales y nada se pierde.
  */
+export interface NavGroupDef {
+  /** Rótulo corto del grupo (p. ej. «Admisiones», «Finanzas»). */
+  label: string;
+  items: readonly string[];
+}
+
 export interface NavDestinationDef {
   key: string;
   label: string;
+  /** Rótulo corto para la barra inferior móvil (si `label` es largo). */
+  short?: string;
   icon: NavIcon;
-  items: readonly string[];
+  /** Módulos del destino; en destinos grandes se agrupan para escanearlos rápido. */
+  items: readonly string[] | readonly NavGroupDef[];
 }
 
 export const DESTINATIONS: Record<Role, readonly NavDestinationDef[]> = {
@@ -141,21 +154,56 @@ export const DESTINATIONS: Record<Role, readonly NavDestinationDef[]> = {
     { key: "observador", label: "Observador", icon: "observer", items: ["observer"] },
   ],
   COORDINATOR: [
-    { key: "resumen", label: "Resumen", icon: "home", items: ["dashboard", "agenda"] },
-    { key: "academico", label: "Académico", icon: "grades", items: ["courseReview", "grades", "reportCards", "finalReport", "attendance", "observer"] },
+    { key: "resumen", label: "Resumen", icon: "home", items: ["dashboard", "agenda", "mailLog"] },
+    {
+      key: "academico",
+      label: "Académico",
+      icon: "grades",
+      items: [
+        { label: "Seguimiento", items: ["courseReview", "grades", "reportCards", "finalReport"] },
+        { label: "Convivencia", items: ["attendance", "observer"] },
+      ],
+    },
     { key: "estructura", label: "Estructura", icon: "structure", items: ["structure"] },
     { key: "matriculas", label: "Matrículas", icon: "enrollment", items: ["enrollment"] },
   ],
   ADMIN: [
-    { key: "resumen", label: "Resumen", icon: "home", items: ["dashboard", "agenda"] },
-    { key: "academico", label: "Académico", icon: "grades", items: ["courseReview", "grades", "reportCards", "finalReport", "attendance", "observer"] },
-    { key: "matriculas", label: "Matrículas", icon: "enrollment", items: ["enrollment", "credentials", "admissionPayments", "pensions", "billing", "simat"] },
-    { key: "sistema", label: "Sistema", icon: "structure", items: ["users", "structure", "paymentSettings", "migration"] },
+    { key: "resumen", label: "Resumen", icon: "home", items: ["dashboard", "agenda", "mailLog"] },
+    {
+      key: "academico",
+      label: "Académico",
+      icon: "grades",
+      items: [
+        { label: "Seguimiento", items: ["courseReview", "grades", "reportCards", "finalReport"] },
+        { label: "Convivencia", items: ["attendance", "observer"] },
+      ],
+    },
+    {
+      key: "matriculas",
+      label: "Matrículas y pagos",
+      short: "Matrículas",
+      icon: "enrollment",
+      items: [
+        { label: "Admisiones", items: ["enrollment", "admissionPayments", "simat"] },
+        { label: "Finanzas", items: ["pensions", "billing", "paymentSettings"] },
+      ],
+    },
+    {
+      key: "sistema",
+      label: "Sistema",
+      icon: "structure",
+      items: [
+        { label: "Cuentas", items: ["users", "credentials"] },
+        { label: "Plataforma", items: ["structure", "migration"] },
+      ],
+    },
   ],
 };
 
 export interface ResolvedNavItem extends NavItem {
   available: boolean;
+  /** Grupo dentro del destino (solo en destinos agrupados). */
+  group?: string;
 }
 
 export function getNavigation(role: Role): ResolvedNavItem[] {
@@ -168,21 +216,42 @@ export function getNavigation(role: Role): ResolvedNavItem[] {
 export interface ResolvedDestination {
   key: string;
   label: string;
+  short: string;
   icon: NavIcon;
   /** Primera subsección disponible: a donde lleva el destino. */
   href: string;
   items: ResolvedNavItem[];
 }
 
+export function flattenItems(items: NavDestinationDef["items"]): { key: string; group?: string }[] {
+  return items.flatMap((entry) =>
+    typeof entry === "string" ? [{ key: entry }] : entry.items.map((key) => ({ key, group: entry.label })),
+  );
+}
+
 /** Destinos del rol con solo los módulos publicados (los vacíos se omiten). */
 export function getDestinations(role: Role, navigation: readonly ResolvedNavItem[]): ResolvedDestination[] {
   return DESTINATIONS[role].flatMap((dest) => {
-    const items = dest.items
-      .map((key) => navigation.find((item) => item.key === key && item.available))
-      .filter((item): item is ResolvedNavItem => Boolean(item));
+    const items = flattenItems(dest.items).flatMap(({ key, group }) => {
+      const item = navigation.find((nav) => nav.key === key && nav.available);
+      return item ? [group ? { ...item, group } : item] : [];
+    });
     const first = items[0];
-    return first ? [{ key: dest.key, label: dest.label, icon: dest.icon, href: first.href, items }] : [];
+    return first
+      ? [{ key: dest.key, label: dest.label, short: dest.short ?? dest.label, icon: dest.icon, href: first.href, items }]
+      : [];
   });
+}
+
+/** Parte los módulos del destino en sus grupos, en orden (un solo grupo sin rótulo si no tiene). */
+export function groupItems<T extends { group?: string }>(items: readonly T[]): { label?: string; items: T[] }[] {
+  const groups: { label?: string; items: T[] }[] = [];
+  for (const item of items) {
+    const current = groups.at(-1);
+    if (current && current.label === item.group) current.items.push(item);
+    else groups.push({ label: item.group, items: [item] });
+  }
+  return groups;
 }
 
 /** Coincidencia más específica de la ruta (p. ej. `/siga/boletines/final` gana a `/siga/boletines`). */

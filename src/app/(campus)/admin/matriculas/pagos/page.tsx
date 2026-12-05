@@ -41,8 +41,8 @@ export default async function PagosMatriculaPage() {
     <div className="grid gap-6">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="kicker">Tesorería · Matrículas {TARGET_YEAR}</p>
-          <h1 className="mt-1 text-step-3">Pagos de matrícula y pensiones</h1>
+          <p className="kicker">Admisiones · Matrículas {TARGET_YEAR}</p>
+          <h1 className="mt-1 text-step-3">Pagos de matrícula</h1>
           <p className="mt-1 max-w-2xl text-sm text-muted">
             Verifica los pagos que reportan las familias en el portal, sigue el recaudo de cada solicitud y el plan de
             pensiones de quienes ya están matriculados.

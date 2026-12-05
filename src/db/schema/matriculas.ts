@@ -12,6 +12,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import { EARLY_BIRD_STATUSES, SIBLING_CLAIM_STATUSES } from "@/modules/matriculas/discount-policy";
+import { PAYMENT_CHANNELS, type PaymentChannel } from "@/modules/pagos/channels";
 import { createdAt, id, isoDate, timestamptz } from "./_helpers";
 import { academicYears, grades, groups, users } from "./core";
 import { documentType, enrollmentType } from "./enums";
@@ -64,16 +65,7 @@ export const BILLING_CHARGE_STATUSES = [
 export type BillingChargeStatus = (typeof BILLING_CHARGE_STATUSES)[number];
 export const billingChargeStatus = pgEnum("billing_charge_status", BILLING_CHARGE_STATUSES);
 
-export const PAYMENT_CHANNELS = [
-  "NEQUI",
-  "DAVIPLATA",
-  "BRE_B",
-  "PSE",
-  "BANK_TRANSFER",
-  "CASH_OFFICE",
-  "CARD",
-] as const;
-export type PaymentChannel = (typeof PAYMENT_CHANNELS)[number];
+export { PAYMENT_CHANNELS, type PaymentChannel };
 export const paymentChannel = pgEnum("payment_channel", PAYMENT_CHANNELS);
 
 /** Seguimiento del registro del estudiante en el SIMAT (MEN). */

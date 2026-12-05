@@ -40,7 +40,7 @@ export function MobileTabbar({
             aria-current={dest.key === active?.key ? "page" : undefined}
           >
             <NavIcon name={dest.icon} />
-            {dest.label}
+            {dest.short}
             {count > 0 && (
               <span className="absolute top-0.5 left-[calc(50%+6px)] grid min-w-4.5 place-items-center rounded-pill bg-yellow px-1 text-[0.6rem] leading-4 font-black text-navy">
                 {count > 9 ? "9+" : count}

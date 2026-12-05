@@ -433,6 +433,7 @@ export function AdminAdmissionsBoard({
               <input type="hidden" name="applicationId" value={active.id} />
               <textarea
                 name="reviewNotes"
+                aria-label="Observaciones del aval académico"
                 rows={2}
                 defaultValue={active.reviewNotes}
                 placeholder="Observaciones de entrevista, cupo o valoración académica…"

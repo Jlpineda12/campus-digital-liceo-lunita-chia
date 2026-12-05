@@ -75,8 +75,8 @@ export async function savePrivateAvatarFile(
   const avatarKey = `avatars/${randomUUID()}.${ext}`;
   const fullPath = resolveAvatarPath(avatarKey);
 
-  await mkdir(path.dirname(fullPath), { recursive: true });
-  await writeFile(fullPath, buffer, { mode: 0o600 });
+  await mkdir(/* turbopackIgnore: true */ path.dirname(fullPath), { recursive: true });
+  await writeFile(/* turbopackIgnore: true */ fullPath, buffer, { mode: 0o600 });
 
   return { ok: true, avatarKey, sizeBytes: buffer.length };
 }
@@ -85,7 +85,7 @@ export async function readPrivateAvatarFile(avatarKey: string): Promise<{ buffer
   if (!isValidAvatarKey(avatarKey)) return null;
   try {
     const fullPath = resolveAvatarPath(avatarKey);
-    const buffer = await readFile(fullPath);
+    const buffer = await readFile(/* turbopackIgnore: true */ fullPath);
     const ext = path.extname(avatarKey).slice(1).toLowerCase();
     return { buffer, mime: MIME_BY_EXT[ext] ?? "image/jpeg" };
   } catch {
@@ -96,7 +96,7 @@ export async function readPrivateAvatarFile(avatarKey: string): Promise<{ buffer
 export async function deletePrivateAvatarFile(avatarKey: string | null | undefined): Promise<void> {
   if (!isValidAvatarKey(avatarKey)) return;
   try {
-    await unlink(resolveAvatarPath(avatarKey));
+    await unlink(/* turbopackIgnore: true */ resolveAvatarPath(avatarKey));
   } catch {
     // Ignora si el archivo ya no existe en disco.
   }

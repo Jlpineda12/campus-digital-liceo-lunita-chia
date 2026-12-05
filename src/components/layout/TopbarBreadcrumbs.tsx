@@ -60,7 +60,7 @@ export function TopbarBreadcrumbs({
               {c.href && !isLast ? (
                 <Link
                   href={c.href}
-                  className="truncate font-semibold text-muted no-underline transition-colors hover:text-navy"
+                  className="inline-flex min-h-6 items-center truncate font-semibold text-muted no-underline transition-colors hover:text-navy"
                 >
                   {c.label}
                 </Link>

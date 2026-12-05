@@ -75,11 +75,17 @@ export default async function UsuariosAdminPage({ searchParams }: { searchParams
   const startIndex = directory.total === 0 ? 0 : (directory.page - 1) * directory.pageSize + 1;
   const endIndex = Math.min(directory.page * directory.pageSize, directory.total);
 
+  // Estado del autenticador de la persona elegida y de quien administra (en paralelo).
+  const showMfaCard = Boolean(selectedUser && canManage && canUseMfa(selectedUser.role));
+  const [selectedMfa, actorMfa] = showMfaCard && selectedUser
+    ? await Promise.all([getMfaState(selectedUser.id), getMfaState(actor.id)])
+    : [null, null];
+
   return (
     <div className="grid gap-6">
       <header className="grid gap-4">
         <div>
-          <p className="kicker">Gestión institucional · RBAC</p>
+          <p className="kicker">Cuentas · Roles y permisos</p>
           <h1 className="mt-1 text-step-3">Usuarios y roles</h1>
           <p className="mt-1 text-sm text-muted">
             Directorio para 1.000+ cuentas, carga masiva por Excel con credenciales personalizadas y control de sesiones.
@@ -145,15 +151,15 @@ export default async function UsuariosAdminPage({ searchParams }: { searchParams
         />
       )}
 
-      {selectedUser && canManage && canUseMfa(selectedUser.role) && (
+      {selectedUser && showMfaCard && (
         <MfaResetCard
           key={`mfa-${selectedUser.id}`}
           userId={selectedUser.id}
           fullName={`${selectedUser.firstName} ${selectedUser.lastName}`}
-          enabled={(await getMfaState(selectedUser.id)).enabled}
+          enabled={selectedMfa?.enabled ?? false}
           mandatory={MFA_REQUIRED_ROLES.includes(selectedUser.role)}
           isSelf={selectedUser.id === actor.id}
-          actorHasMfa={(await getMfaState(actor.id)).enabled}
+          actorHasMfa={actorMfa?.enabled ?? false}
         />
       )}
 
@@ -371,12 +377,14 @@ export default async function UsuariosAdminPage({ searchParams }: { searchParams
                 <Link
                   key={size}
                   href={buildUsersHref({ q: query, rol: role, estado: status, porPagina: size })}
+                  aria-current={pageSize === size ? "true" : undefined}
                   className={cx(
-                    "rounded-md px-2 py-0.5 font-bold no-underline tabular",
+                    "inline-flex min-h-7 min-w-8 items-center justify-center rounded-md px-2 py-0.5 font-bold no-underline tabular",
                     pageSize === size ? "bg-navy text-white" : "bg-white text-navy ring-1 ring-line hover:bg-cloud",
                   )}
                 >
                   {size}
+                  <span className="sr-only"> por página</span>
                 </Link>
               ))}
             </div>

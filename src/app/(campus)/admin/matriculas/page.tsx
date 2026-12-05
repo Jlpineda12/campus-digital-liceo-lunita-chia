@@ -35,7 +35,7 @@ export default async function AdminMatriculasPage({ searchParams }: { searchPara
       <header className="grid gap-4">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
-            <p className="kicker">Gestión institucional · Admisiones 2027</p>
+            <p className="kicker">Admisiones · Matrículas 2027</p>
             <h1 className="mt-1 text-step-3">Bandeja de matrículas</h1>
             <p className="mt-1 text-sm text-muted">
               Revisa los 8 documentos privados, otorga aval académico y formaliza el ingreso a cada grupo.

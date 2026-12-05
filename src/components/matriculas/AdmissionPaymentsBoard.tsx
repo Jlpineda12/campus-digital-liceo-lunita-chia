@@ -19,7 +19,7 @@ import { ChargeReportCard } from "@/components/pagos/ChargeReportCard";
 import { Chip } from "@/components/ui/Chip";
 import { pillButtonClass } from "@/components/ui/PillButton";
 import { emitToast } from "@/components/ui/ToastViewport";
-import { PAYMENT_CHANNELS } from "@/db/schema/matriculas";
+import { PAYMENT_CHANNELS } from "@/modules/pagos/channels";
 import {
   ADMISSION_STATUS_META,
   BILLING_STATUS_META,

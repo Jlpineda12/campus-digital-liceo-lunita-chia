@@ -64,8 +64,8 @@ export async function savePrivateAdmissionFile(
   const storageKey = `admissions/${randomUUID()}.${ext}`;
   const fullPath = resolveAdmissionFilePath(storageKey);
 
-  await mkdir(path.dirname(fullPath), { recursive: true });
-  await writeFile(fullPath, buffer, { mode: 0o600 });
+  await mkdir(/* turbopackIgnore: true */ path.dirname(fullPath), { recursive: true });
+  await writeFile(/* turbopackIgnore: true */ fullPath, buffer, { mode: 0o600 });
 
   const safeOriginal = (file.name || `documento.${ext}`).replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 80);
   return { ok: true, storageKey, sizeBytes: buffer.length, originalName: safeOriginal };
@@ -77,7 +77,7 @@ export async function readPrivateAdmissionFile(
   if (!ADMISSION_KEY_RE.test(storageKey)) return null;
   try {
     const fullPath = resolveAdmissionFilePath(storageKey);
-    const buffer = await readFile(fullPath);
+    const buffer = await readFile(/* turbopackIgnore: true */ fullPath);
     const ext = path.extname(storageKey).slice(1).toLowerCase();
     return { buffer, mime: MIME_BY_EXT[ext] ?? "application/pdf", ext };
   } catch {

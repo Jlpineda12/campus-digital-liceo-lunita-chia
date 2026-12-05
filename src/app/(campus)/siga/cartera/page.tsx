@@ -86,7 +86,7 @@ export default async function CarteraPage() {
   return (
     <div className="grid gap-6">
       <header>
-        <p className="kicker">Tesorería y Rectoría · {context.year.name}</p>
+        <p className="kicker">Finanzas · {context.year.name}</p>
         <h1 className="mt-1 text-step-3">Matriz de Cartera (Febrero – Noviembre)</h1>
         <p className="mt-1 text-sm text-muted">
           Control mensual interactivo por estudiante y grupo, becas/descuentos auditados, gráficas de recaudo y libro

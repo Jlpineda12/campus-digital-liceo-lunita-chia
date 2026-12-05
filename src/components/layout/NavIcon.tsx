@@ -223,5 +223,25 @@ export function NavIcon({ name, className }: { name: NavIconName; className?: st
           <path d="m10 16.5 1.6 1.6 3.4-3.6" />
         </svg>
       );
+
+    case "credentials":
+      // Ficha de acceso: tarjeta con llave
+      return (
+        <svg {...common}>
+          <rect x="3" y="5" width="18" height="14" rx="2.5" fill="currentColor" fillOpacity="0.16" />
+          <circle cx="8.5" cy="12" r="2.3" />
+          <path d="M10.8 12H17m-2 0v2.2" />
+        </svg>
+      );
+
+    case "mailLog":
+      // Sobre con marca de enviado
+      return (
+        <svg {...common}>
+          <rect x="3" y="5.5" width="18" height="13" rx="2.5" fill="currentColor" fillOpacity="0.16" />
+          <path d="m3.5 7 8.5 6 8.5-6" />
+          <path d="m14.5 16.2 1.5 1.5 3-3.2" />
+        </svg>
+      );
   }
 }

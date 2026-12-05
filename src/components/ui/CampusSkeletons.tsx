@@ -25,7 +25,7 @@ function LunitaLoadingBadge({ label }: { label: string }) {
 /** Skeleton general del Campus (encabezado + KPIs + tarjetas de contenido). */
 export function CampusPageSkeleton({ label = "Cargando espacio…" }: { label?: string }) {
   return (
-    <div className="grid gap-6" aria-busy="true" aria-label={label}>
+    <div className="grid gap-6" aria-busy="true">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="grid gap-2">
           <div className="skeleton h-3 w-36 rounded-pill" />
@@ -92,7 +92,7 @@ export function CampusPageSkeleton({ label = "Cargando espacio…" }: { label?: 
 /** Skeleton específico para Órbita Virtual (tarjetas de cursos con banner superior). */
 export function AulaCoursesSkeleton() {
   return (
-    <div className="grid gap-6" aria-busy="true" aria-label="Cargando Órbita Virtual">
+    <div className="grid gap-6" aria-busy="true">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3.5">
           <div className="skeleton size-12 rounded-2xl" />
@@ -136,7 +136,7 @@ export function AulaCoursesSkeleton() {
 /** Skeleton específico para vistas tabulares/analíticas de SIGA y Administración. */
 export function SigaWorkspaceSkeleton({ label = "Cargando SIGA Lunita…" }: { label?: string }) {
   return (
-    <div className="grid gap-6" aria-busy="true" aria-label={label}>
+    <div className="grid gap-6" aria-busy="true">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="grid gap-2">
           <div className="skeleton h-3 w-40 rounded-pill" />
@@ -182,6 +182,153 @@ export function SigaWorkspaceSkeleton({ label = "Cargando SIGA Lunita…" }: { l
               <div className="skeleton h-5 w-24 rounded-pill" />
             </div>
           ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Encabezado común de las vistas internas de un curso (volver + insignia + título + chips). */
+function CourseHeaderSkeleton({ label }: { label: string }) {
+  return (
+    <div className="grid gap-3">
+      <div className="skeleton h-3.5 w-36 rounded-pill" />
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="flex items-start gap-3">
+          <div className="skeleton size-11 shrink-0 rounded-2xl" />
+          <div className="grid gap-2">
+            <div className="skeleton h-3 w-56 max-w-full rounded-pill" />
+            <div className="skeleton h-7 w-72 max-w-full rounded-xl" />
+          </div>
+        </div>
+        <LunitaLoadingBadge label={label} />
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <div className="skeleton h-7 w-40 rounded-pill" />
+        <div className="skeleton h-7 w-48 rounded-pill" />
+      </div>
+    </div>
+  );
+}
+
+/** Skeleton de un curso: banner, progreso y módulos con sus actividades. */
+export function CourseSkeleton() {
+  return (
+    <div className="grid gap-6" aria-busy="true">
+      <div className="skeleton h-3.5 w-32 rounded-pill" />
+      <div className="card overflow-hidden bg-white p-0">
+        <div className="skeleton h-28 w-full rounded-none" />
+        <div className="flex flex-wrap items-center justify-between gap-4 p-5">
+          <div className="grid gap-2">
+            <div className="skeleton h-3 w-40 rounded-pill" />
+            <div className="skeleton h-7 w-64 max-w-full rounded-xl" />
+          </div>
+          <LunitaLoadingBadge label="Abriendo el curso…" />
+        </div>
+      </div>
+      {[0, 1].map((u) => (
+        <div key={u} className="card grid gap-4 bg-white">
+          <div className="flex items-center justify-between gap-3 border-b border-line/60 pb-3">
+            <div className="skeleton h-5 w-56 max-w-[70%] rounded-lg" />
+            <div className="skeleton h-6 w-16 rounded-pill" />
+          </div>
+          {[0, 1, 2].map((a) => (
+            <div key={a} className="flex items-center gap-3">
+              <div className="skeleton size-5 shrink-0 rounded-md" />
+              <div className="grid flex-1 gap-1.5">
+                <div className="skeleton h-4 w-64 max-w-[80%] rounded" />
+                <div className="skeleton h-3 w-40 max-w-[60%] rounded" />
+              </div>
+              <div className="skeleton h-6 w-20 shrink-0 rounded-pill" />
+            </div>
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Skeleton de un cuestionario: portada con datos clave y botón para comenzar. */
+export function QuizSkeleton() {
+  return (
+    <div className="mx-auto grid max-w-4xl gap-6" aria-busy="true">
+      <CourseHeaderSkeleton label="Preparando el cuestionario…" />
+      <div className="card grid gap-5 bg-white">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="grid gap-2 rounded-xl border border-line/60 p-3">
+              <div className="skeleton h-3 w-16 rounded-pill" />
+              <div className="skeleton h-6 w-12 rounded-lg" />
+            </div>
+          ))}
+        </div>
+        <div className="grid gap-2">
+          <div className="skeleton h-4 w-full rounded" />
+          <div className="skeleton h-4 w-4/5 rounded" />
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <div className="skeleton h-7 w-28 rounded-pill" />
+          <div className="skeleton h-7 w-32 rounded-pill" />
+          <div className="skeleton h-7 w-24 rounded-pill" />
+        </div>
+        <div className="skeleton h-12 w-44 rounded-pill" />
+      </div>
+    </div>
+  );
+}
+
+/** Skeleton de una tarea: enunciado, recursos y caja de entrega. */
+export function AssignmentSkeleton() {
+  return (
+    <div className="mx-auto grid max-w-4xl gap-6" aria-busy="true">
+      <CourseHeaderSkeleton label="Abriendo la tarea…" />
+      <div className="card grid gap-3 bg-white">
+        <div className="skeleton h-5 w-40 rounded-lg" />
+        <div className="skeleton h-4 w-full rounded" />
+        <div className="skeleton h-4 w-11/12 rounded" />
+        <div className="skeleton h-4 w-3/4 rounded" />
+      </div>
+      <div className="card grid gap-4 bg-white">
+        <div className="skeleton h-5 w-48 rounded-lg" />
+        <div className="skeleton h-28 w-full rounded-2xl" />
+        <div className="skeleton h-11 w-40 rounded-pill" />
+      </div>
+    </div>
+  );
+}
+
+/** Skeleton del Inicio: saludo con el periodo, bloques STHEAMI y paneles. */
+export function DashboardSkeleton() {
+  return (
+    <div className="grid gap-6" aria-busy="true">
+      <div className="skeleton h-36 w-full rounded-3xl" />
+      <div className="grid gap-3">
+        <div className="flex items-center justify-between gap-4">
+          <div className="skeleton h-6 w-32 rounded-lg" />
+          <LunitaLoadingBadge label="Preparando tu inicio…" />
+        </div>
+        <div className="flex gap-3 overflow-hidden">
+          {[0, 1, 2, 3, 4, 5].map((i) => (
+            <div key={i} className="skeleton h-20 w-36 shrink-0 rounded-2xl" />
+          ))}
+        </div>
+      </div>
+      <div className="grid gap-4 lg:grid-cols-[2fr_1fr]">
+        <div className="card grid gap-3 bg-white">
+          <div className="skeleton h-5 w-40 rounded-lg" />
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="skeleton h-14 w-full rounded-xl" />
+          ))}
+        </div>
+        <div className="grid gap-4">
+          <div className="card grid gap-2 bg-white">
+            <div className="skeleton h-3 w-24 rounded-pill" />
+            <div className="skeleton h-9 w-20 rounded-lg" />
+          </div>
+          <div className="card grid gap-2 bg-white">
+            <div className="skeleton h-3 w-24 rounded-pill" />
+            <div className="skeleton h-2 w-full rounded-full" />
+          </div>
         </div>
       </div>
     </div>

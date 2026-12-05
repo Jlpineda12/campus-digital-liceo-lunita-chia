@@ -78,7 +78,7 @@ export default async function CredencialesPage({ searchParams }: { searchParams:
   return (
     <div className="grid gap-6">
       <header className="grid gap-2">
-        <p className="kicker">Matrículas · Acceso al Campus</p>
+        <p className="kicker">Cuentas · Acceso al Campus</p>
         <h1 className="text-step-3">Credenciales</h1>
         <p className="max-w-3xl text-sm text-muted">
           Al formalizar una matrícula, la cuenta del estudiante se crea sola con su usuario, su grupo y sus cursos, y

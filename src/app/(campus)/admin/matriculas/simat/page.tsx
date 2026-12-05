@@ -20,7 +20,7 @@ export default async function SimatPage() {
   return (
     <div className="grid gap-6">
       <header>
-        <p className="kicker">Secretaría · Matrículas {TARGET_YEAR}</p>
+        <p className="kicker">Admisiones · Matrículas {TARGET_YEAR}</p>
         <h1 className="mt-1 text-step-3">Registro en el SIMAT</h1>
         <p className="mt-1 max-w-2xl text-sm text-muted">
           Cada matrícula formalizada queda lista para el SIMAT con los datos del formulario. Carga muchos estudiantes a la

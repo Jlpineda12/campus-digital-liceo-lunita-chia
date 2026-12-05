@@ -89,6 +89,7 @@ describe("Navegación por rol (RBAC)", () => {
       "pensions",
       "simat",
       "paymentSettings",
+      "mailLog",
       "migration",
     ]);
     assert.ok(!getNavigation("COORDINATOR").some((i) => i.key === "migration"));

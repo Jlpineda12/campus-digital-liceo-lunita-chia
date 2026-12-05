@@ -15,6 +15,7 @@ import { getScaleForYear } from "@/modules/siga/siee-grades/queries";
 export const metadata: Metadata = { title: "Cuestionario · Órbita Virtual" };
 
 type Params = Promise<{ cursoId: string; actividadId: string }>;
+type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const dueFormat = new Intl.DateTimeFormat("es-CO", {
@@ -25,23 +26,32 @@ const dueFormat = new Intl.DateTimeFormat("es-CO", {
   timeZone: "America/Bogota",
 });
 
-export default async function QuizWorkspacePage({ params }: { params: Params }) {
+export default async function QuizWorkspacePage({
+  params,
+  searchParams,
+}: {
+  params: Params;
+  searchParams: SearchParams;
+}) {
   const actor = await requireSession();
-  const { cursoId, actividadId } = await params;
+  const [{ cursoId, actividadId }, query] = await Promise.all([params, searchParams]);
+  const view = typeof query.vista === "string" ? query.vista : undefined;
   if (!UUID_RE.test(cursoId) || !UUID_RE.test(actividadId)) notFound();
 
   const access = await resolveCourseAccess(actor, cursoId);
   if (!access) notFound();
 
-  const [workspace, scale] = await Promise.all([
+  // Banco de preguntas en paralelo: solo quien gestiona el curso (docente) lo usa.
+  const [workspace, scale, managerBank] = await Promise.all([
     getQuizWorkspace(actor, access, actividadId),
     getScaleForYear(access.course.academicYearId),
+    access.canManage ? getQuestionBank(cursoId, actor.id) : Promise.resolve([]),
   ]);
   if (!workspace) notFound();
 
   const isFamily = workspace.mode === "student";
   const stage = isFamily ? stageForLevel(workspace.levelCode) : undefined;
-  const bank = workspace.mode === "teacher" && access.canManage ? await getQuestionBank(cursoId, actor.id) : [];
+  const bank = workspace.mode === "teacher" ? managerBank : [];
 
   return (
     <div data-stage={stage} className="mx-auto grid max-w-4xl gap-6">
@@ -92,7 +102,13 @@ export default async function QuizWorkspacePage({ params }: { params: Params }) 
           scale={scale}
         />
       ) : (
-        <QuizBuilderPanel courseAssignmentId={cursoId} data={workspace} canManage={access.canManage} bank={bank} />
+        <QuizBuilderPanel
+          courseAssignmentId={cursoId}
+          data={workspace}
+          canManage={access.canManage}
+          bank={bank}
+          initialView={view}
+        />
       )}
     </div>
   );

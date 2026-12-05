@@ -5,7 +5,9 @@ import { usePathname } from "next/navigation";
 import {
   findActiveDestination,
   findActiveItem,
+  groupItems,
   type ResolvedDestination,
+  type ResolvedNavItem,
 } from "@/modules/core/auth/navigation";
 import { NavIcon } from "./NavIcon";
 
@@ -23,6 +25,27 @@ function Count({ value, inverted }: { value: number; inverted?: boolean }) {
     >
       {value > 99 ? "99+" : value}
     </span>
+  );
+}
+
+function SubItem({
+  item,
+  active,
+  badges,
+  onNavigate,
+}: {
+  item: ResolvedNavItem;
+  active: boolean;
+  badges: Record<string, number>;
+  onNavigate?: () => void;
+}) {
+  return (
+    <li>
+      <Link href={item.href} className="nav-subitem" aria-current={active ? "page" : undefined} onClick={onNavigate}>
+        <span className="min-w-0 flex-1 truncate">{item.short}</span>
+        <Count value={badges[item.key] ?? 0} />
+      </Link>
+    </li>
   );
 }
 
@@ -71,19 +94,24 @@ export function CampusNavList({
 
               {showChildren && (
                 <ul className="nav-sublist" aria-label={`Secciones de ${dest.label}`}>
-                  {dest.items.map((item) => (
-                    <li key={item.key}>
-                      <Link
-                        href={item.href}
-                        className="nav-subitem"
-                        aria-current={item.key === activeItem?.key ? "page" : undefined}
-                        onClick={onNavigate}
-                      >
-                        <span className="min-w-0 flex-1 truncate">{item.short}</span>
-                        <Count value={badges[item.key] ?? 0} />
-                      </Link>
-                    </li>
-                  ))}
+                  {groupItems(dest.items).map((group) =>
+                    group.label ? (
+                      <li key={group.label} className="nav-subgroup">
+                        <span className="nav-subgroup__label" aria-hidden>
+                          {group.label}
+                        </span>
+                        <ul aria-label={group.label} className="grid gap-0.5">
+                          {group.items.map((item) => (
+                            <SubItem key={item.key} item={item} active={item.key === activeItem?.key} badges={badges} onNavigate={onNavigate} />
+                          ))}
+                        </ul>
+                      </li>
+                    ) : (
+                      group.items.map((item) => (
+                        <SubItem key={item.key} item={item} active={item.key === activeItem?.key} badges={badges} onNavigate={onNavigate} />
+                      ))
+                    ),
+                  )}
                 </ul>
               )}
             </li>

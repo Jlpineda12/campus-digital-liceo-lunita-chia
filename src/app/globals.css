@@ -85,7 +85,7 @@
   --orange: #ff9600;
   --orange-d: #e08600;
   --orange-l: #fff0db;
-  --orange-solid: #b45309;
+  --orange-solid: #ad4f08; /* 4.8:1 sobre --orange-l (WCAG AA) */
 
   --purple: #ce82ff;
   --purple-d: #a568cc;
@@ -1301,6 +1301,18 @@
     border-left: 2px solid rgb(255 255 255 / 0.18);
     animation: nav-sub-in 260ms var(--ease-ui) both;
   }
+  .nav-subgroup + .nav-subgroup {
+    margin-top: 0.45rem;
+  }
+  .nav-subgroup__label {
+    display: block;
+    padding: 0.3rem 0.7rem 0.2rem;
+    color: rgb(255 255 255 / 0.62);
+    font-size: 0.66rem;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
   .nav-subitem {
     position: relative;
     display: flex;
@@ -1779,7 +1791,9 @@
     width: 18px;
     height: 18px;
   }
-  @media (width >= 45rem) {
+  /* El nombre del destino ya está en la barra lateral y en la ruta: solo se muestra
+     cuando sobra espacio, para que las pestañas no se corten. */
+  @media (width >= 90rem) {
     .dest-tabs__title {
       display: inline-flex;
     }
@@ -1792,6 +1806,30 @@
     border-radius: 999px;
     background: #fff;
     box-shadow: 0 1px 2px rgb(7 12 46 / 0.04);
+  }
+  /* Grupos (Admisiones · Finanzas…): rótulo corto y separador fino entre grupos */
+  .dest-tabs__group,
+  .dest-tabs__items {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+  }
+  .dest-tabs__group + .dest-tabs__group {
+    margin-left: 0.3rem;
+    padding-left: 0.55rem;
+    border-left: 1px solid var(--line);
+  }
+  .dest-tabs__group-label {
+    flex: none;
+    padding: 0 0.3rem 0 0.55rem;
+    color: var(--muted);
+    font-size: 0.66rem;
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+  .dest-tabs__group + .dest-tabs__group .dest-tabs__group-label {
+    padding-left: 0.2rem;
   }
   .dest-tab {
     display: inline-flex;
@@ -1829,6 +1867,100 @@
     font-size: 0.66rem;
     font-weight: 900;
     line-height: 1.15rem;
+  }
+  /* Pestañas internas del cuestionario (Diseñar · Revisar): mismo lenguaje que dest-tabs */
+  .quiz-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: stretch;
+    gap: 0.5rem;
+  }
+  /* Cada grupo es un segmento propio: si no cabe, pasa completo a la siguiente fila */
+  .quiz-tabs__group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.3rem;
+    border: var(--card-border-w) solid var(--line);
+    border-radius: 16px;
+    background: #fff;
+    box-shadow: 0 1px 2px rgb(7 12 46 / 0.04);
+  }
+  .quiz-tabs__label {
+    padding: 0 0.35rem 0 0.45rem;
+    color: var(--muted);
+    font-size: 0.66rem;
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+  /* Móvil: cada grupo ocupa el ancho y sus pestañas van en dos columnas parejas */
+  @media (width < 40rem) {
+    .quiz-tabs__group {
+      display: grid;
+      flex: 1 1 100%;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .quiz-tabs__label {
+      grid-column: 1 / -1;
+      padding: 0.2rem 0.45rem 0.1rem;
+    }
+    .quiz-tabs__group .quiz-tab {
+      justify-content: flex-start;
+      white-space: normal;
+      text-align: left;
+    }
+  }
+  .quiz-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    min-height: 2.5rem;
+    padding: 0.45rem 0.9rem;
+    border-radius: 11px;
+    color: var(--navy);
+    font-size: 0.86rem;
+    font-weight: 700;
+    white-space: nowrap;
+    transition: background-color var(--dur), color var(--dur);
+  }
+  .quiz-tab svg {
+    width: 1rem;
+    height: 1rem;
+    flex: none;
+  }
+  .quiz-tab:hover {
+    background: var(--cloud, #eef2ff);
+  }
+  .quiz-tab[aria-selected="true"] {
+    background: var(--navy);
+    color: #fff;
+  }
+  .quiz-tab:focus-visible {
+    outline: 2px solid var(--cobalt);
+    outline-offset: 2px;
+  }
+  .quiz-tab__count {
+    display: grid;
+    min-width: 1.3rem;
+    place-items: center;
+    padding: 0 0.35rem;
+    border-radius: 999px;
+    background: var(--cloud, #eef2ff);
+    color: var(--muted);
+    font-size: 0.7rem;
+    font-weight: 900;
+    line-height: 1.2rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .quiz-tab__count--alert {
+    background: var(--purple-l);
+    color: var(--purple-solid);
+  }
+  .quiz-tab[aria-selected="true"] .quiz-tab__count {
+    background: rgb(255 255 255 / 0.2);
+    color: #fff;
   }
   [data-stage="bachillerato"] .dest-tabs__list,
   [data-stage="institucional"] .dest-tabs__list {

@@ -14,7 +14,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { useActionState, useEffect, useState, useTransition } from "react";
+import { useActionState, useEffect, useRef, useState, useTransition, type KeyboardEvent } from "react";
 import { Chip } from "@/components/ui/Chip";
 import { pillButtonClass } from "@/components/ui/PillButton";
 import { emitToast } from "@/components/ui/ToastViewport";
@@ -32,6 +32,12 @@ const INITIAL: AulaActionState = { status: "idle" };
 const DIFFICULTY_LABEL = { BASICO: "Básica", MEDIO: "Media", ALTO: "Alta" } as const;
 
 type Tab = "preguntas" | "configuracion" | "resultados" | "calificar" | "analisis" | "piar";
+const TAB_IDS: readonly Tab[] = ["preguntas", "configuracion", "piar", "calificar", "resultados", "analisis"];
+interface TabGroupDef {
+  label: string;
+  tabs: Array<{ id: Tab; label: string; icon: typeof ListChecks; badge?: number; hidden?: boolean }>;
+}
+const isTab = (value: string | null): value is Tab => value !== null && (TAB_IDS as readonly string[]).includes(value);
 
 function keySummary(spec: QuestionSpec | null): string {
   if (!spec) return "";
@@ -190,28 +196,78 @@ export function QuizBuilderPanel({
   data,
   canManage,
   bank,
+  initialView,
 }: {
   courseAssignmentId: string;
   data: TeacherQuizData;
   canManage: boolean;
   bank: BankItemView[];
+  /** Valor de `?vista=` (pestaña abierta al cargar). */
+  initialView?: string;
 }) {
   const { quiz, questions, pendingReviews } = data;
-  const [tab, setTab] = useState<Tab>(canManage && pendingReviews.length > 0 && questions.length > 0 ? "calificar" : "preguntas");
+  // La pestaña vive en la URL (?vista=…): se puede recargar o compartir sin perderla.
+  const [tab, setTabState] = useState<Tab>(() =>
+    isTab(initialView ?? null)
+      ? (initialView as Tab)
+      : canManage && pendingReviews.length > 0 && questions.length > 0
+        ? "calificar"
+        : "preguntas",
+  );
+  const tabRefs = useRef(new Map<Tab, HTMLButtonElement>());
+  const setTab = (next: Tab) => {
+    setTabState(next);
+    const url = new URL(window.location.href);
+    url.searchParams.set("vista", next);
+    window.history.replaceState(window.history.state, "", url);
+  };
   const [adding, setAdding] = useState<"none" | "new" | "bank">(questions.length === 0 && canManage ? "new" : "none");
 
   const totalPoints = questions.reduce((s, q) => s + q.points, 0);
   const manualCount = questions.filter((q) => isManualType(q.type)).length;
   const drawn = quiz.settings.drawCount && quiz.settings.drawCount < questions.length ? quiz.settings.drawCount : null;
 
-  const tabs: Array<{ id: Tab; label: string; icon: typeof ListChecks; badge?: number; hidden?: boolean }> = [
-    { id: "preguntas", label: "Preguntas", icon: ListChecks, badge: questions.length },
-    { id: "configuracion", label: "Configuración y nota", icon: Settings2, hidden: !canManage },
-    { id: "resultados", label: "Resultados", icon: Users },
-    { id: "calificar", label: "Por calificar", icon: ClipboardCheck, badge: pendingReviews.length, hidden: !canManage },
-    { id: "analisis", label: "Análisis", icon: BarChart3 },
-    { id: "piar", label: "Ajustes PIAR", icon: Accessibility, hidden: !canManage },
+  const tabGroupDefs: TabGroupDef[] = [
+    {
+      label: "Diseñar",
+      tabs: [
+        { id: "preguntas", label: "Preguntas", icon: ListChecks, badge: questions.length },
+        { id: "configuracion", label: "Configuración y nota", icon: Settings2, hidden: !canManage },
+        { id: "piar", label: "Ajustes PIAR", icon: Accessibility, hidden: !canManage },
+      ],
+    },
+    {
+      label: "Revisar",
+      tabs: [
+        { id: "calificar", label: "Por calificar", icon: ClipboardCheck, badge: pendingReviews.length, hidden: !canManage },
+        { id: "resultados", label: "Resultados", icon: Users },
+        { id: "analisis", label: "Análisis", icon: BarChart3 },
+      ],
+    },
   ];
+  const tabGroups = tabGroupDefs
+    .map((g) => ({ ...g, tabs: g.tabs.filter((t) => !t.hidden) }))
+    .filter((g) => g.tabs.length > 0);
+  const visibleTabs = tabGroups.flatMap((g) => g.tabs.map((t) => t.id));
+
+  // Patrón de pestañas WAI-ARIA: flechas, Inicio y Fin mueven el foco y activan la pestaña.
+  const onTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    const index = visibleTabs.indexOf(tab);
+    const target =
+      event.key === "ArrowRight"
+        ? visibleTabs[(index + 1) % visibleTabs.length]
+        : event.key === "ArrowLeft"
+          ? visibleTabs[(index - 1 + visibleTabs.length) % visibleTabs.length]
+          : event.key === "Home"
+            ? visibleTabs[0]
+            : event.key === "End"
+              ? visibleTabs.at(-1)
+              : undefined;
+    if (!target) return;
+    event.preventDefault();
+    setTab(target);
+    tabRefs.current.get(target)?.focus();
+  };
 
   return (
     <div className="grid gap-5">
@@ -229,11 +285,11 @@ export function QuizBuilderPanel({
             {quiz.timeLimitMinutes ? `${quiz.timeLimitMinutes} min` : "Libre"} · {quiz.maxAttempts}
           </p>
         </div>
-        <div className="min-w-0 flex-1">
+        <div className="min-w-[13rem] flex-1">
           <p className="text-[0.7rem] font-bold tracking-wider text-muted uppercase">Tipo de nota</p>
           {quiz.syncToSiga && quiz.sigaLabel ? (
-            <p className="flex flex-wrap items-center gap-1.5 text-sm font-bold text-navy">
-              <CheckCircle2 className="size-4 text-green-solid" aria-hidden />
+            <p className="text-sm font-bold text-navy">
+              <CheckCircle2 className="mr-1.5 inline size-4 align-[-3px] text-green-solid" aria-hidden />
               Sube sola a SIGA · {quiz.sigaLabel} · {GRADE_POLICY_LABELS[quiz.settings.gradePolicy].toLowerCase()}
             </p>
           ) : (
@@ -254,42 +310,48 @@ export function QuizBuilderPanel({
         )}
       </section>
 
-      <div role="tablist" aria-label="Secciones del examen" className="-mx-1 flex gap-1 overflow-x-auto px-1 pb-1">
-        {tabs
-          .filter((t) => !t.hidden)
-          .map((t) => {
-            const Icon = t.icon;
-            const active = tab === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                role="tab"
-                id={`quiz-tab-${t.id}`}
-                aria-selected={active}
-                aria-controls={`quiz-panel-${t.id}`}
-                onClick={() => setTab(t.id)}
-                className={`inline-flex shrink-0 items-center gap-1.5 rounded-pill border px-3.5 py-2 text-sm font-bold whitespace-nowrap transition-colors ${
-                  active ? "border-navy bg-navy text-white" : "border-line-2 bg-white text-navy hover:bg-cloud"
-                }`}
-              >
-                <Icon className="size-4" aria-hidden />
-                {t.label}
-                {t.badge ? (
-                  <span
-                    className={`rounded-pill px-1.5 text-xs tabular-nums ${
-                      active ? "bg-white/20" : t.id === "calificar" ? "bg-purple-l text-purple-solid" : "bg-cloud text-muted"
-                    }`}
-                  >
-                    {t.badge}
-                  </span>
-                ) : null}
-              </button>
-            );
-          })}
+      <div className="quiz-tabs" role="tablist" aria-label="Secciones del examen">
+        {tabGroups.map((group) => (
+          <div key={group.label} className="quiz-tabs__group" role="presentation">
+            <span className="quiz-tabs__label" aria-hidden>
+              {group.label}
+            </span>
+            {group.tabs.map((t) => {
+              const Icon = t.icon;
+              const active = tab === t.id;
+              return (
+                <button
+                  key={t.id}
+                  ref={(el) => {
+                    if (el) tabRefs.current.set(t.id, el);
+                    else tabRefs.current.delete(t.id);
+                  }}
+                  type="button"
+                  role="tab"
+                  id={`quiz-tab-${t.id}`}
+                  aria-selected={active}
+                  aria-controls={`quiz-panel-${t.id}`}
+                  tabIndex={active ? 0 : -1}
+                  onClick={() => setTab(t.id)}
+                  onKeyDown={onTabKeyDown}
+                  className="quiz-tab"
+                >
+                  <Icon aria-hidden />
+                  {t.label}
+                  {t.badge ? (
+                    <span className={`quiz-tab__count ${t.id === "calificar" ? "quiz-tab__count--alert" : ""}`}>
+                      {t.badge}
+                      <span className="sr-only">{t.id === "calificar" ? " por calificar" : " preguntas"}</span>
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+        ))}
       </div>
 
-      <div role="tabpanel" id={`quiz-panel-${tab}`} aria-labelledby={`quiz-tab-${tab}`} className="grid gap-4">
+      <div role="tabpanel" id={`quiz-panel-${tab}`} aria-labelledby={`quiz-tab-${tab}`} tabIndex={0} className="grid gap-4 focus-visible:outline-none">
         {tab === "preguntas" && (
           <>
             {canManage && (

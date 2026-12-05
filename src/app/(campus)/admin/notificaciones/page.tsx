@@ -55,7 +55,7 @@ export default async function NotificationLogPage({ searchParams }: { searchPara
     <div className="grid gap-6">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="kicker">Comunicación con familias</p>
+          <p className="kicker">Resumen · Comunicación con familias</p>
           <h1 className="mt-1 text-step-3">Bitácora de correos</h1>
           <p className="mt-1 max-w-2xl text-sm text-muted">
             Avisos enviados a acudientes por circulares, Observador, tareas y avisos importantes en los últimos 30

@@ -28,7 +28,7 @@ import { FamilyPayPanel } from "@/components/pagos/FamilyPayPanel";
 import { Chip } from "@/components/ui/Chip";
 import { pillButtonClass } from "@/components/ui/PillButton";
 import { emitToast } from "@/components/ui/ToastViewport";
-import { PAYMENT_CHANNELS, type PaymentChannel } from "@/db/schema/matriculas";
+import { PAYMENT_CHANNELS, type PaymentChannel } from "@/modules/pagos/channels";
 import { LEVEL_CODES, LEVEL_LABELS, type LevelCode } from "@/modules/core/academic-structure/constants";
 import {
   BILLING_STATUS_META,
@@ -1006,12 +1006,13 @@ export function AdminCarteraBoard({
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Buscar estudiante, documento o curso…"
+                aria-label="Buscar estudiante, documento o curso"
                 className="input min-h-9 w-64 pl-8 text-xs font-medium"
               />
             </div>
 
             {viewMode === "matrix" && (
-              <label className="inline-flex items-center gap-1.5 rounded-control border border-line-2 bg-white px-2.5 py-1.5 text-xs font-bold text-navy">
+              <label className="inline-flex min-h-9 items-center gap-1.5 rounded-control border border-line-2 bg-white px-2.5 py-1.5 text-xs font-bold text-navy focus-within:ring-2 focus-within:ring-cobalt focus-within:ring-offset-1">
                 <ArrowUpDown className="size-3.5 text-muted" aria-hidden />
                 <span className="sr-only">Ordenar matriz</span>
                 <select
@@ -1306,7 +1307,7 @@ export function AdminCarteraBoard({
                           type="button"
                           onClick={() => setMonthFilter(isFocused ? "ALL" : m.month)}
                           title={isFocused ? `Quitar enfoque de ${m.label}` : `Enfocar y filtrar por ${m.label}`}
-                          className={`rounded-md px-2 py-1 font-extrabold uppercase transition-colors ${
+                          className={`min-h-7 rounded-md px-2 py-1 font-extrabold uppercase transition-colors ${
                             isFocused
                               ? "bg-cobalt text-white"
                               : "text-navy hover:bg-cobalt/10 hover:text-cobalt"
@@ -1356,7 +1357,7 @@ export function AdminCarteraBoard({
                               type="button"
                               onClick={() => setGroupFilter(groupFilter === acc.groupName ? "ALL" : acc.groupName)}
                               title={`Filtrar solo curso ${acc.groupName}`}
-                              className="shrink-0 rounded-pill bg-cloud px-2 py-0.5 text-[0.65rem] font-extrabold text-cobalt hover:bg-cobalt hover:text-white"
+                              className="min-h-6 shrink-0 rounded-pill bg-cloud px-2 py-1 text-[0.65rem] font-extrabold text-cobalt hover:bg-cobalt hover:text-white"
                             >
                               {acc.groupName}
                             </button>

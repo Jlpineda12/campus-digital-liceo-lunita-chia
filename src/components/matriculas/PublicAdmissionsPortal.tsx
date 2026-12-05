@@ -21,7 +21,7 @@ import { pillButtonClass } from "@/components/ui/PillButton";
 import { emitToast } from "@/components/ui/ToastViewport";
 import { AdmissionPayOptions } from "@/components/pagos/AdmissionPayOptions";
 import { PublicPayPortal } from "@/components/pagos/PublicPayPortal";
-import { PAYMENT_CHANNELS } from "@/db/schema/matriculas";
+import { PAYMENT_CHANNELS } from "@/modules/pagos/channels";
 import type { FamilyPaymentOptions } from "@/modules/siga/cartera/payment-methods";
 import type { Tone } from "@/modules/core/auth/roles";
 import {

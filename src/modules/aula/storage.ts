@@ -81,8 +81,8 @@ export async function savePrivateAulaFile(options: {
   const storageKey = `aula/${folder}/${randomUUID()}.${ext}`;
   const targetPath = resolveSafeKeyPath(storageKey);
 
-  await mkdir(path.dirname(targetPath), { recursive: true });
-  await writeFile(targetPath, buffer, { mode: 0o600 });
+  await mkdir(/* turbopackIgnore: true */ path.dirname(targetPath), { recursive: true });
+  await writeFile(/* turbopackIgnore: true */ targetPath, buffer, { mode: 0o600 });
 
   return { ok: true, storageKey, sizeBytes: buffer.length, mime: detected };
 }
@@ -94,7 +94,7 @@ export async function readPrivateAulaFile(storageKey: string): Promise<{
 } | null> {
   try {
     const fullPath = resolveSafeKeyPath(storageKey);
-    const buffer = await readFile(fullPath);
+    const buffer = await readFile(/* turbopackIgnore: true */ fullPath);
     const ext = path.extname(storageKey).slice(1).toLowerCase();
     const mime = MIME_BY_EXT[ext] ?? "application/pdf";
     return { buffer, mime, ext };
@@ -107,7 +107,7 @@ export async function deletePrivateAulaFile(storageKey: string | null | undefine
   if (!storageKey) return;
   try {
     const fullPath = resolveSafeKeyPath(storageKey);
-    await unlink(fullPath);
+    await unlink(/* turbopackIgnore: true */ fullPath);
   } catch {
     // Si el archivo ya no existe en disco, ignorar silenciosamente.
   }

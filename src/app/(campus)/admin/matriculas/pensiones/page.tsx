@@ -38,8 +38,8 @@ export default async function PensionesPage({
     <div className="grid gap-6">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="kicker">Tesorería · Pensiones</p>
-          <h1 className="mt-1 text-step-3">Cobro mensual</h1>
+          <p className="kicker">Finanzas · Pensiones</p>
+          <h1 className="mt-1 text-step-3">Cobro mensual de pensiones</h1>
           <p className="mt-1 max-w-2xl text-sm text-muted">
             Revisa un mes a la vez: quién está al día, quién tiene saldo y quién ya reportó su pago. Envía recordatorios
             con la llave, Nequi y PSE ya escritos.
