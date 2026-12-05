@@ -13,6 +13,24 @@ export interface MailMessage {
   html: string;
 }
 
+type Transport = ReturnType<typeof import("nodemailer").createTransport>;
+let cachedTransport: { url: string; transport: Promise<Transport> } | null = null;
+
+/**
+ * Un solo transporte por proceso con conexiones SMTP reutilizables (`pool`): los
+ * avisos masivos a acudientes (~600 personas) no abren una conexión por correo.
+ */
+function getTransport(smtpUrl: string): Promise<Transport> {
+  if (cachedTransport?.url !== smtpUrl) {
+    const pooledUrl = /[?&]pool=/.test(smtpUrl) ? smtpUrl : `${smtpUrl}${smtpUrl.includes("?") ? "&" : "?"}pool=true`;
+    cachedTransport = {
+      url: smtpUrl,
+      transport: import("nodemailer").then(({ createTransport }) => createTransport(pooledUrl)),
+    };
+  }
+  return cachedTransport.transport;
+}
+
 export async function sendMail(message: MailMessage): Promise<boolean> {
   const smtpUrl = process.env.SMTP_URL;
   const from = process.env.MAIL_FROM ?? "Campus Lunita <no-responder@liceolunita.edu.co>";
@@ -32,8 +50,8 @@ export async function sendMail(message: MailMessage): Promise<boolean> {
   }
 
   try {
-    const { createTransport } = await import("nodemailer");
-    await createTransport(smtpUrl).sendMail({ from, ...message });
+    const transport = await getTransport(smtpUrl);
+    await transport.sendMail({ from, ...message });
     return true;
   } catch (error) {
     console.error("Error enviando correo transaccional:", error);

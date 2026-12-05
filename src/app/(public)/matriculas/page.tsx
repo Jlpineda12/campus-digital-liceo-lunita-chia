@@ -2,6 +2,7 @@ import { CheckCircle2, Lock } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { MatriculasHero } from "@/components/matriculas/MatriculasHero";
+import { getFamilyPaymentOptions } from "@/modules/siga/cartera/payment-settings";
 import { PublicAdmissionsPortal } from "@/components/matriculas/PublicAdmissionsPortal";
 import { ToastViewport } from "@/components/ui/ToastViewport";
 import { todayInBogota } from "@/modules/core/academic-structure/queries";
@@ -32,9 +33,10 @@ export default async function MatriculasPage({ searchParams }: { searchParams: S
   const radicado = (single(sp.radicado) ?? "").trim();
   const doc = (single(sp.doc) ?? "").trim();
 
-  const [renewalCandidates, lookedUpApp] = await Promise.all([
+  const [renewalCandidates, lookedUpApp, paymentOptions] = await Promise.all([
     session?.user.role === "GUARDIAN" ? listGuardianRenewalCandidates(session.user.id) : Promise.resolve([]),
     radicado && doc ? lookupPublicApplication(radicado, doc) : Promise.resolve(null),
+    getFamilyPaymentOptions(),
   ]);
 
   return (
@@ -50,6 +52,8 @@ export default async function MatriculasPage({ searchParams }: { searchParams: S
           lookedUpApp={lookedUpApp}
           lookupQuery={{ radicado, doc }}
           today={todayInBogota()}
+          paymentOptions={paymentOptions}
+          initialMode={single(sp.seccion) === "pagos" ? "pay" : undefined}
         />
       </main>
 

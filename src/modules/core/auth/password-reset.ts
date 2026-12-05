@@ -3,6 +3,7 @@ import { and, desc, eq, gt, isNotNull, isNull } from "drizzle-orm";
 import { db } from "@/db";
 import { guardianLinks, passwordResetTokens, users } from "@/db/schema";
 import { checkThrottle, recordAudit } from "@/modules/core/audit/service";
+import { retireTemporaryCredential } from "@/modules/core/credentials/service";
 import { sendMail } from "@/modules/core/notifications/mailer";
 import { PASSWORD_RESET_POLICY } from "@/modules/core/security/throttle";
 import { isLocalHost } from "./demo";
@@ -203,6 +204,7 @@ export async function completePasswordReset(options: {
     if (used.length === 0) return false;
 
     await tx.update(users).set({ passwordHash }).where(eq(users.id, row.userId));
+    await retireTemporaryCredential(tx, row.userId);
     await revokeAllUserSessions(
       row.userId,
       { actorUserId: row.userId, reason: "password_reset", ipAddress: options.ip },

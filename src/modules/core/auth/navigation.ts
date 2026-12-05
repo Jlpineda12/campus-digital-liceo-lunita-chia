@@ -22,7 +22,11 @@ export type NavIcon =
   | "migration"
   | "badges"
   | "finalReport"
-  | "courseReview";
+  | "courseReview"
+  | "admissionPayments"
+  | "pensions"
+  | "simat"
+  | "paymentSettings";
 
 export type NavSection = "inicio" | "aula" | "siga" | "admin";
 
@@ -69,6 +73,11 @@ export const RELEASED_MODULES: ReadonlySet<string> = new Set([
   "finalReport",
   "badges",
   "courseReview",
+  "admissionPayments",
+  "pensions",
+  "simat",
+  "paymentSettings",
+  "credentials",
 ]);
 
 const ALL: readonly Role[] = ["STUDENT", "GUARDIAN", "TEACHER", "COORDINATOR", "ADMIN"];
@@ -87,12 +96,17 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { key: "observer", label: "Observador", short: "Observador", href: "/siga/observador", icon: "observer", section: "siga", phase: 2, roles: ALL, keywords: "convivencia anotaciones descargos" },
   { key: "attendance", label: "Asistencia", short: "Asistencia", href: "/siga/asistencia", icon: "attendance", section: "siga", phase: 2, roles: ALL, keywords: "llamado a lista excusas fallas" },
   { key: "agenda", label: "Agenda y circulares", short: "Circulares", href: "/siga/agenda", icon: "agenda", section: "siga", phase: 2, roles: ALL, keywords: "comunicados calendario eventos avisos" },
-  { key: "billing", label: "Cartera y pagos", short: "Pagos", href: "/siga/cartera", icon: "billing", section: "siga", phase: 4, roles: ["GUARDIAN", "ADMIN"], keywords: "pensiones recibos paz y salvo" },
+  { key: "billing", label: "Cartera y pagos", short: "Cartera", href: "/siga/cartera", icon: "billing", section: "siga", phase: 4, roles: ["GUARDIAN", "ADMIN"], keywords: "pensiones recibos paz y salvo" },
 
   { key: "structure", label: "Estructura académica", short: "Estructura", href: "/admin/estructura", icon: "structure", section: "admin", phase: 2, roles: ["COORDINATOR", "ADMIN"], keywords: "años periodos grados grupos asignaturas" },
   { key: "users", label: "Usuarios y roles", short: "Usuarios", href: "/admin/usuarios", icon: "users", section: "admin", phase: 2, roles: ["ADMIN"], keywords: "estudiantes docentes acudientes" },
-  { key: "enrollment", label: "Matrículas 2027", short: "Matrículas", href: "/admin/matriculas", icon: "enrollment", section: "admin", phase: 4, roles: ["COORDINATOR", "ADMIN"], keywords: "admisiones documentos" },
-  { key: "migration", label: "Migración y SIMAT", short: "Migración", href: "/admin/migracion", icon: "migration", section: "admin", phase: 5, roles: ["ADMIN"], keywords: "importar moodle siga exportar" },
+  { key: "enrollment", label: "Matrículas 2027", short: "Solicitudes", href: "/admin/matriculas", icon: "enrollment", section: "admin", phase: 4, roles: ["COORDINATOR", "ADMIN"], keywords: "admisiones documentos solicitudes formalizar" },
+  { key: "credentials", label: "Credenciales", short: "Credenciales", href: "/admin/credenciales", icon: "users", section: "admin", phase: 4, roles: ["ADMIN"], keywords: "usuario contraseña clave fichas imprimir exportar inicio de año estudiantes docentes acceso" },
+  { key: "admissionPayments", label: "Pagos de matrícula", short: "Pagos", href: "/admin/matriculas/pagos", icon: "admissionPayments", section: "admin", phase: 4, roles: ["ADMIN"], keywords: "recaudo tesorería pensiones verificar soporte comprobante" },
+  { key: "pensions", label: "Cobro mensual de pensiones", short: "Pensiones", href: "/admin/matriculas/pensiones", icon: "pensions", section: "admin", phase: 4, roles: ["ADMIN"], keywords: "cobro mes recordatorio whatsapp mora vencidas recaudo" },
+  { key: "simat", label: "Registro SIMAT", short: "SIMAT", href: "/admin/matriculas/simat", icon: "simat", section: "admin", phase: 4, roles: ["ADMIN"], keywords: "ministerio reporte matrícula cargue masivo anexo" },
+  { key: "paymentSettings", label: "Medios de pago", short: "Medios de pago", href: "/admin/medios-de-pago", icon: "paymentSettings", section: "admin", phase: 4, roles: ["ADMIN"], keywords: "llave bre-b nequi pse cuenta bancaria wompi" },
+  { key: "migration", label: "Migración de datos", short: "Migración", href: "/admin/migracion", icon: "migration", section: "admin", phase: 5, roles: ["ADMIN"], keywords: "importar moodle siga exportar" },
 ];
 
 /**
@@ -135,8 +149,8 @@ export const DESTINATIONS: Record<Role, readonly NavDestinationDef[]> = {
   ADMIN: [
     { key: "resumen", label: "Resumen", icon: "home", items: ["dashboard", "agenda"] },
     { key: "academico", label: "Académico", icon: "grades", items: ["courseReview", "grades", "reportCards", "finalReport", "attendance", "observer"] },
-    { key: "comunidad", label: "Comunidad", icon: "users", items: ["users", "enrollment", "billing"] },
-    { key: "sistema", label: "Sistema", icon: "structure", items: ["structure", "migration"] },
+    { key: "matriculas", label: "Matrículas", icon: "enrollment", items: ["enrollment", "credentials", "admissionPayments", "pensions", "billing", "simat"] },
+    { key: "sistema", label: "Sistema", icon: "structure", items: ["users", "structure", "paymentSettings", "migration"] },
   ],
 };
 

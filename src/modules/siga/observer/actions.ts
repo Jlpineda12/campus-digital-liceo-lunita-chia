@@ -18,6 +18,8 @@ import { can } from "@/modules/core/auth/permissions";
 import { canAccessStudent } from "@/modules/core/auth/policies";
 import { formText } from "@/modules/core/auth/schemas";
 import { getRequestMeta } from "@/modules/core/auth/session";
+import { queueNotification } from "@/modules/core/notifications/dispatch";
+import { isMandatoryObserverCategory } from "@/modules/core/notifications/recipients";
 import { canGuardianAcknowledge, canStudentAddStatement } from "./meta";
 import { createObserverSchema, guardianAcknowledgeSchema, studentStatementSchema } from "./schemas";
 
@@ -106,7 +108,7 @@ export async function createObserverRecordAction(
   }
 
   const { ip } = await getRequestMeta();
-  await db.transaction(async (tx) => {
+  const insertedRecords = await db.transaction(async (tx) => {
     const inserted = await tx
       .insert(observerRecords)
       .values(
@@ -137,7 +139,24 @@ export async function createObserverRecordAction(
         ipAddress: ip,
       })),
     );
+    return inserted;
   });
+
+  // Un aviso por anotación, solo a los acudientes de ese estudiante (sin el contenido).
+  const studentByEnrollment = new Map(targetEnrollments.map((e) => [e.id, e.studentId]));
+  for (const record of insertedRecords) {
+    const studentId = studentByEnrollment.get(record.enrollmentId);
+    if (!studentId) continue;
+    queueNotification({
+      category: "OBSERVER",
+      mandatory: isMandatoryObserverCategory(input.category),
+      eventKey: `observer:${record.id}`,
+      entityType: "observer_record",
+      entityId: record.id,
+      actorUserId: actor.id,
+      audience: { kind: "students", studentIds: [studentId] },
+    });
+  }
 
   refresh();
   return {

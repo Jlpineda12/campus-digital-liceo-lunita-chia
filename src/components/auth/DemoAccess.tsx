@@ -1,7 +1,7 @@
 import { ChevronDown, FlaskConical } from "lucide-react";
 import { cx } from "@/components/ui/cx";
 import { demoLoginAction } from "@/modules/core/auth/actions";
-import { ROLE_META, ROLES } from "@/modules/core/auth/roles";
+import { CAMPUS_LOGIN_ROLES, ROLE_META, ROLES } from "@/modules/core/auth/roles";
 
 const BUTTON_VARIANT = {
   sky: "btn-sky",
@@ -33,7 +33,7 @@ export function DemoAccess({ hints, next, modulo }: DemoAccessProps) {
         <ChevronDown className="ml-auto size-4 transition-transform duration-200 group-open:rotate-180" aria-hidden />
       </summary>
       <div className="mt-3 grid gap-2">
-        {ROLES.map((role) => (
+        {CAMPUS_LOGIN_ROLES.map((role) => (
           <form key={role} action={demoLoginAction}>
             <input type="hidden" name="role" value={role} />
             <input type="hidden" name="next" value={next ?? ""} />

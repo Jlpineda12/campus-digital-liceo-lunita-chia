@@ -5,6 +5,7 @@ import { useActionState, useId, useState } from "react";
 import { cx } from "@/components/ui/cx";
 import { pillButtonClass } from "@/components/ui/PillButton";
 import { completeResetAction, type ResetCompleteState } from "@/modules/core/auth/actions";
+import { changeTemporaryPasswordAction } from "@/modules/core/credentials/actions";
 import {
   estimateStrength,
   PASSWORD_MIN_LENGTH,
@@ -14,8 +15,15 @@ import {
 const INITIAL: ResetCompleteState = { status: "idle" };
 const METER_TONES = ["bg-red-solid", "bg-red-solid", "bg-orange-solid", "bg-sky-solid", "bg-green-solid"];
 
-export function NewPasswordForm({ token }: { token: string }) {
-  const [state, formAction, pending] = useActionState(completeResetAction, INITIAL);
+/**
+ * `reset`: desde el enlace de /recuperar-clave (lleva el token).
+ * `firstLogin`: cambio obligatorio de la contraseña temporal de Secretaría.
+ */
+export function NewPasswordForm({ token, mode = "reset" }: { token?: string; mode?: "reset" | "firstLogin" }) {
+  const [state, formAction, pending] = useActionState(
+    mode === "firstLogin" ? changeTemporaryPasswordAction : completeResetAction,
+    INITIAL,
+  );
   const [password, setPassword] = useState("");
   const [visible, setVisible] = useState(false);
   const ids = { password: useId(), confirm: useId(), meter: useId() };
@@ -23,7 +31,7 @@ export function NewPasswordForm({ token }: { token: string }) {
 
   return (
     <form action={formAction} noValidate className="grid gap-5">
-      <input type="hidden" name="token" value={token} />
+      {token && <input type="hidden" name="token" value={token} />}
 
       <div>
         <label htmlFor={ids.password} className="field-label">
@@ -108,7 +116,9 @@ export function NewPasswordForm({ token }: { token: string }) {
         {pending ? "Guardando…" : "Guardar contraseña"}
       </button>
       <p className="text-sm text-muted">
-        Al guardarla se cerrará la sesión en todos tus dispositivos.
+        {mode === "firstLogin"
+          ? "Tu contraseña temporal dejará de funcionar y se cerrará la sesión en otros dispositivos."
+          : "Al guardarla se cerrará la sesión en todos tus dispositivos."}
       </p>
     </form>
   );

@@ -1,11 +1,14 @@
 "use client";
 
-import { Camera, ChevronDown, LogOut, ShieldCheck, Trash2, Upload, X } from "lucide-react";
+import { Camera, ChevronDown, LogOut, Mail, ShieldCheck, Trash2, Upload, Wallet, X } from "lucide-react";
+import Link from "next/link";
 import { useActionState, useEffect, useId, useRef, useState } from "react";
 import { Avatar } from "@/components/ui/Avatar";
 import { pillButtonClass } from "@/components/ui/PillButton";
 import { emitToast } from "@/components/ui/ToastViewport";
 import { logoutAction } from "@/modules/core/auth/actions";
+import { canUseMfa } from "@/modules/core/auth/mfa-policy";
+import { can } from "@/modules/core/auth/permissions";
 import { ROLE_META } from "@/modules/core/auth/roles";
 import type { CampusShellData } from "@/modules/core/dashboard/shell";
 import {
@@ -118,6 +121,51 @@ export function ProfileMenu({ user }: { user: CampusShellData["user"] }) {
               <Camera className="size-4 text-cobalt" aria-hidden />
               {user.avatarUrl ? "Cambiar foto de perfil" : "Subir foto de perfil"}
             </button>
+
+            {can(user.role, "notifications.preferences") && (
+              <Link
+                href="/dashboard/notificaciones"
+                role="menuitem"
+                onClick={() => setMenuOpen(false)}
+                className="flex w-full items-center gap-2.5 rounded-control px-3 py-2 text-left text-sm font-semibold text-navy no-underline transition-colors hover:bg-cloud"
+              >
+                <Mail className="size-4 text-cobalt" aria-hidden />
+                Avisos por correo
+              </Link>
+            )}
+            {user.role === "STUDENT" && (
+              // La cuenta del estudiante no muestra montos: los pagos se hacen en el portal público.
+              <a
+                href="/matriculas?seccion=pagos"
+                role="menuitem"
+                className="flex w-full items-center gap-2.5 rounded-control px-3 py-2 text-left text-sm font-semibold text-navy no-underline transition-colors hover:bg-cloud"
+              >
+                <Wallet className="size-4 text-cobalt" aria-hidden />
+                Pagar matrícula o pensiones
+              </a>
+            )}
+            {canUseMfa(user.role) && (
+              <Link
+                href="/seguridad/autenticador"
+                role="menuitem"
+                onClick={() => setMenuOpen(false)}
+                className="flex w-full items-center gap-2.5 rounded-control px-3 py-2 text-left text-sm font-semibold text-navy no-underline transition-colors hover:bg-cloud"
+              >
+                <ShieldCheck className="size-4 text-cobalt" aria-hidden />
+                Autenticador (2 pasos)
+              </Link>
+            )}
+            {can(user.role, "notifications.log") && (
+              <Link
+                href="/admin/notificaciones"
+                role="menuitem"
+                onClick={() => setMenuOpen(false)}
+                className="flex w-full items-center gap-2.5 rounded-control px-3 py-2 text-left text-sm font-semibold text-navy no-underline transition-colors hover:bg-cloud"
+              >
+                <Mail className="size-4 text-cobalt" aria-hidden />
+                Bitácora de correos
+              </Link>
+            )}
 
             <form action={logoutAction}>
               <button

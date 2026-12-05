@@ -2,12 +2,15 @@ import { ChevronLeft, ChevronRight, Search, SlidersHorizontal, X } from "lucide-
 import type { Metadata } from "next";
 import Link from "next/link";
 import { AdminUsersHeaderActions } from "@/components/admin/users/AdminUsersHeaderActions";
+import { MfaResetCard } from "@/components/admin/users/MfaResetCard";
 import { UserManagePanel } from "@/components/admin/users/UserManagePanel";
 import { Chip } from "@/components/ui/Chip";
 import { cx } from "@/components/ui/cx";
 import { pillButtonClass } from "@/components/ui/PillButton";
 import { getCurrentAcademicContext } from "@/modules/core/academic-structure/queries";
 import { requirePermission } from "@/modules/core/auth/guards";
+import { getMfaState } from "@/modules/core/auth/mfa";
+import { canUseMfa, MFA_REQUIRED_ROLES } from "@/modules/core/auth/mfa-policy";
 import { can } from "@/modules/core/auth/permissions";
 import { isRole, ROLE_META, ROLES, type Role } from "@/modules/core/auth/roles";
 import { getManagedUserDetail, listUsersDirectory } from "@/modules/core/users/queries";
@@ -139,6 +142,18 @@ export default async function UsuariosAdminPage({ searchParams }: { searchParams
             pagina: directory.page,
             porPagina: pageSize,
           })}
+        />
+      )}
+
+      {selectedUser && canManage && canUseMfa(selectedUser.role) && (
+        <MfaResetCard
+          key={`mfa-${selectedUser.id}`}
+          userId={selectedUser.id}
+          fullName={`${selectedUser.firstName} ${selectedUser.lastName}`}
+          enabled={(await getMfaState(selectedUser.id)).enabled}
+          mandatory={MFA_REQUIRED_ROLES.includes(selectedUser.role)}
+          isSelf={selectedUser.id === actor.id}
+          actorHasMfa={(await getMfaState(actor.id)).enabled}
         />
       )}
 

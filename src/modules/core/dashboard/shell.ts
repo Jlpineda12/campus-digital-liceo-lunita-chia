@@ -1,7 +1,8 @@
 import "server-only";
-import { and, count, eq, inArray, isNull, ne, sql } from "drizzle-orm";
+import { and, count, eq, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import { cache } from "react";
 import { db } from "@/db";
+import { countPendingChargeReports } from "@/modules/siga/cartera/collection-queries";
 import {
   activities,
   admissionApplications,
@@ -242,7 +243,7 @@ export const getCampusShellData = cache(async (actor: SessionUser): Promise<Camp
         });
       }
     } else if (actor.role === "ADMIN" || actor.role === "COORDINATOR") {
-      const [pendingObsRow, pendingExcRow, pendingAdmRow] = await Promise.all([
+      const [pendingObsRow, pendingExcRow, pendingAdmRow, toVerifyRow] = await Promise.all([
         db
           .select({ total: count() })
           .from(observerRecords)
@@ -264,7 +265,33 @@ export const getCampusShellData = cache(async (actor: SessionUser): Promise<Camp
               "PAYMENT_REVIEW",
             ]),
           ),
+        // Soportes de pago reportados en el portal y aún sin verificar (solo Secretaría).
+        actor.role === "ADMIN"
+          ? db
+              .select({ total: count() })
+              .from(admissionApplications)
+              .where(
+                and(
+                  isNotNull(admissionApplications.paymentReference),
+                  isNull(admissionApplications.paymentVerifiedAt),
+                  ne(admissionApplications.status, "REJECTED"),
+                ),
+              )
+          : Promise.resolve([{ total: 0 }]),
       ]);
+      const toVerify = (toVerifyRow[0]?.total ?? 0) + (actor.role === "ADMIN" ? await countPendingChargeReports() : 0);
+      if (toVerify > 0) {
+        navBadges.admissionPayments = toVerify;
+        alerts.unshift({
+          id: "payments-to-verify",
+          navKey: "admissionPayments",
+          title: toVerify === 1 ? "1 pago por verificar" : `${toVerify} pagos por verificar`,
+          detail: "Matrículas y pensiones reportadas por las familias",
+          count: toVerify,
+          href: "/admin/matriculas/pagos",
+          tone: "orange",
+        });
+      }
       const pendingExc = pendingExcRow[0]?.total ?? 0;
       const pendingObs = pendingObsRow[0]?.total ?? 0;
       const pendingAdm = pendingAdmRow[0]?.total ?? 0;

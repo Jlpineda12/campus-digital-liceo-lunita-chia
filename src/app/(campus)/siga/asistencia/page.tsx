@@ -18,6 +18,7 @@ import {
   type AcademicContext,
 } from "@/modules/core/academic-structure/queries";
 import { requireSession } from "@/modules/core/auth/guards";
+import { can } from "@/modules/core/auth/permissions";
 import { resolveSelectedChildId } from "@/modules/core/auth/policies";
 import type { SessionUser } from "@/modules/core/auth/session";
 import { stageForLevel } from "@/modules/core/dashboard/stage";
@@ -143,7 +144,7 @@ async function FamilyAttendanceView({
                 : "Consolidado de asistencia, retardos y excusas del año lectivo."}
           </p>
         </div>
-        {actor.role === "GUARDIAN" && (
+        {can(actor.role, "attendance.excuses.submit") && (
           <GuardianExcuseForm
             enrollmentId={placement.enrollmentId}
             studentName={studentName}

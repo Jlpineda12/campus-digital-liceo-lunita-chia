@@ -10,8 +10,8 @@ import {
   ShieldCheck,
   Sparkles,
   Upload,
-  UserCheck,
   Users,
+  Wallet,
 } from "lucide-react";
 import Link from "next/link";
 import { useActionState, useEffect, useId, useState } from "react";
@@ -19,7 +19,10 @@ import { AdmissionApplyWizard } from "@/components/matriculas/AdmissionApplyWiza
 import { Chip } from "@/components/ui/Chip";
 import { pillButtonClass } from "@/components/ui/PillButton";
 import { emitToast } from "@/components/ui/ToastViewport";
+import { AdmissionPayOptions } from "@/components/pagos/AdmissionPayOptions";
+import { PublicPayPortal } from "@/components/pagos/PublicPayPortal";
 import { PAYMENT_CHANNELS } from "@/db/schema/matriculas";
+import type { FamilyPaymentOptions } from "@/modules/siga/cartera/payment-methods";
 import type { Tone } from "@/modules/core/auth/roles";
 import {
   createAdmissionApplicationAction,
@@ -176,6 +179,8 @@ export function PublicAdmissionsPortal({
   lookedUpApp,
   lookupQuery,
   today,
+  paymentOptions,
+  initialMode,
 }: {
   grades: PublicGradeOption[];
   renewalCandidates: RenewalChildCandidate[];
@@ -184,9 +189,13 @@ export function PublicAdmissionsPortal({
   lookupQuery: { radicado: string; doc: string };
   /** Fecha de hoy en Bogotá (YYYY-MM-DD), calculada en servidor para evitar desfases. */
   today: string;
+  /** Medios de pago publicados por Tesorería (llave Bre-B, Nequi, cuenta, PSE). */
+  paymentOptions: FamilyPaymentOptions;
+  /** `?seccion=pagos` abre directamente el pago de matrícula y pensiones. */
+  initialMode?: "pay";
 }) {
-  const [mode, setMode] = useState<"apply" | "track">(
-    lookedUpApp || lookupQuery.radicado ? "track" : "apply",
+  const [mode, setMode] = useState<"apply" | "track" | "pay">(
+    initialMode ?? (lookedUpApp || lookupQuery.radicado ? "track" : "apply"),
   );
 
   const [createState, createAction, creating] = useActionState(createAdmissionApplicationAction, INITIAL);
@@ -252,17 +261,23 @@ export function PublicAdmissionsPortal({
             <FileCheck2 className="size-4" aria-hidden />
             Subir 8 documentos / Consultar radicado
           </button>
+          <button
+            type="button"
+            onClick={() => setMode("pay")}
+            aria-current={mode === "pay" ? "page" : undefined}
+            className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold transition-all ${
+              mode === "pay"
+                ? "bg-cobalt text-white shadow-xs"
+                : "text-navy hover:bg-cloud"
+            }`}
+          >
+            <Wallet className="size-4" aria-hidden />
+            Pagar matrícula y pensiones
+          </button>
         </nav>
 
-        {!isLoggedGuardian && (
-          <Link
-            href="/login?rol=padres&next=/matriculas"
-            className="inline-flex items-center gap-1.5 rounded-xl border border-cobalt/25 bg-cloud/80 px-3.5 py-2 text-xs font-bold text-cobalt no-underline transition-colors hover:bg-cobalt hover:text-white"
-          >
-            <UserCheck className="size-3.5" aria-hidden />
-            Soy familia Lunita (precargar datos)
-          </Link>
-        )}
+        {/* «Soy familia Lunita (precargar datos)» se retiró: llevaba al ingreso de acudiente, que ya no existe.
+            La renovación precargada se rediseñará identificando con documentos del estudiante y del acudiente. */}
       </div>
 
       {/* Confirmación inmediata tras radicar */}
@@ -290,6 +305,8 @@ export function PublicAdmissionsPortal({
           </div>
         </div>
       )}
+
+      {mode === "pay" && <PublicPayPortal options={paymentOptions} today={today} />}
 
       {mode === "apply" && (
         <AdmissionApplyWizard
@@ -408,6 +425,13 @@ export function PublicAdmissionsPortal({
                         ? `${lookedUpApp.paymentChannel ? PAYMENT_CHANNEL_LABELS[lookedUpApp.paymentChannel] : ""} · Ref. ${lookedUpApp.paymentReference}`
                         : "Pendiente por reportar"}
                     </p>
+                    {lookedUpApp.paymentVerifiedAt ? (
+                      <p className="mt-1 inline-flex items-center gap-1 text-xs font-bold text-green-solid">
+                        <CheckCircle2 className="size-3.5" aria-hidden /> Verificado por Secretaría
+                      </p>
+                    ) : lookedUpApp.paymentReference ? (
+                      <p className="mt-1 text-xs font-semibold text-orange-solid">En verificación por Secretaría</p>
+                    ) : null}
                   </div>
                 </div>
               </section>
@@ -434,8 +458,25 @@ export function PublicAdmissionsPortal({
                 </ul>
               </section>
 
-              {/* Paso 4: Reportar comprobante de pago */}
-              {lookedUpApp.status !== "ENROLLED" && lookedUpApp.status !== "REJECTED" && (
+              {/* Observación de Secretaría sobre un soporte rechazado */}
+              {!lookedUpApp.paymentReference && lookedUpApp.paymentRejectedAt && lookedUpApp.paymentReviewNote && (
+                <p role="status" className="rounded-2xl border border-red-solid/30 bg-red-l/60 px-5 py-4 text-sm text-navy">
+                  <strong className="text-red-solid">Tu soporte de pago no se pudo verificar.</strong>{" "}
+                  {lookedUpApp.paymentReviewNote} Vuelve a reportarlo abajo.
+                </p>
+              )}
+
+              {lookedUpApp.status !== "REJECTED" && !lookedUpApp.paymentVerifiedAt && (
+                <AdmissionPayOptions
+                  trackingCode={lookedUpApp.trackingCode}
+                  guardianDocNumber={lookedUpApp.guardianDocNumber}
+                  amountCop={lookedUpApp.estimatedEnrollmentCop}
+                  options={paymentOptions}
+                />
+              )}
+
+              {/* Paso 4: Reportar comprobante de pago (hasta que Secretaría lo verifique) */}
+              {lookedUpApp.status !== "REJECTED" && !lookedUpApp.paymentVerifiedAt && (
                 <form action={payAction} className="grid gap-4 rounded-2xl border border-line bg-white p-6 shadow-xs">
                   <div className="flex items-center gap-2 border-b border-line pb-3">
                     <CreditCard className="size-4 text-cobalt" aria-hidden />
@@ -456,7 +497,7 @@ export function PublicAdmissionsPortal({
                         defaultValue={lookedUpApp.paymentChannel ?? "NEQUI"}
                         className="input mt-1 min-h-11 text-sm"
                       >
-                        {PAYMENT_CHANNELS.map((c) => (
+                        {PAYMENT_CHANNELS.filter((c) => c !== "PSE" && c !== "CARD").map((c) => (
                           <option key={c} value={c}>{PAYMENT_CHANNEL_LABELS[c]}</option>
                         ))}
                       </select>
@@ -479,7 +520,7 @@ export function PublicAdmissionsPortal({
                         name="receipt"
                         type="file"
                         accept=".pdf,.png,.jpg,.jpeg,.webp"
-                        className="mt-2 block w-full text-xs text-ink-2 file:mr-2 file:rounded-control file:border file:border-line-2 file:bg-cloud file:px-3 file:py-1.5 file:text-xs file:font-bold file:text-cobalt"
+                        className="mt-2 block w-full min-w-0 text-sm text-ink-2 file:mr-3 file:min-h-10 file:cursor-pointer file:rounded-control file:border file:border-line-2 file:bg-cloud file:px-4 file:py-2 file:text-sm file:font-bold file:text-cobalt"
                       />
                     </div>
                   </div>

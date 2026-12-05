@@ -2207,3 +2207,110 @@
     -webkit-print-color-adjust: exact;
   }
 }
+
+/* ------------------------------------------------------------------
+   Reglas fuera de capas: deben ganarle a las utilidades de Tailwind.
+   ------------------------------------------------------------------ */
+
+/* iOS Safari y algunos Android acercan la página al enfocar un campo con
+   letra menor a 16 px. En pantallas táctiles todos los campos usan 16 px;
+   con mouse se conserva el tamaño compacto de cada formulario. */
+@media (pointer: coarse) {
+  input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"]),
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
+
+/* Fechas: en iOS Safari el campo trae un ancho mínimo propio que desborda las
+   rejillas angostas y centra el texto; aquí se alinea como los demás campos. */
+input[type="date"],
+input[type="time"],
+input[type="datetime-local"] {
+  min-width: 0;
+}
+input[type="date"]::-webkit-date-and-time-value,
+input[type="time"]::-webkit-date-and-time-value,
+input[type="datetime-local"]::-webkit-date-and-time-value {
+  text-align: start;
+}
+
+/* Tabla que en espacios angostos se apila como tarjetas, sin duplicar el
+   árbol. Decide por el ancho de su contenedor (.table-stack-host), no de la
+   pantalla: así responde igual con o sin barra lateral, en tableta o celular.
+   Cada fila es una tarjeta y cada celda muestra su encabezado con
+   data-label. data-stack admite "full" (todo el ancho), "hide-empty" (se oculta
+   si no tiene contenido) y "actions" (botones alineados a la izquierda). */
+.table-stack-host {
+  container-type: inline-size;
+}
+@container (width < 52rem) {
+  .table-stack {
+    display: block;
+    width: 100%;
+    min-width: 0;
+  }
+  .table-stack > caption {
+    display: block;
+  }
+  .table-stack > thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .table-stack > tbody {
+    display: block;
+  }
+  .table-stack > tbody > tr {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr));
+    gap: 0.65rem 1rem;
+    padding: 0.95rem 1rem;
+  }
+  .table-stack > tbody > tr > td,
+  .table-stack > tbody > tr > th {
+    display: block;
+    position: static;
+    min-width: 0;
+    padding: 0;
+    text-align: left;
+  }
+  .table-stack > tbody > tr > [data-stack~="full"] {
+    grid-column: 1 / -1;
+  }
+  .table-stack > tbody > tr > [data-stack~="hide-empty"]:empty {
+    display: none;
+  }
+  .table-stack > tbody > tr > td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 0.15rem;
+    color: var(--muted);
+    font-size: 0.68rem;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+  .table-stack > tbody > tr > td[data-stack~="actions"] > * {
+    justify-content: flex-start;
+  }
+}
+
+/* Barra de pestañas que en móvil se desliza en una sola línea. */
+.tab-strip {
+  scrollbar-width: none;
+  scroll-snap-type: x proximity;
+  -webkit-overflow-scrolling: touch;
+}
+.tab-strip::-webkit-scrollbar {
+  display: none;
+}
+.tab-strip > * {
+  flex-shrink: 0;
+  scroll-snap-align: start;
+  white-space: nowrap;
+}

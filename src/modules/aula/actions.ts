@@ -17,6 +17,7 @@ import { recordAudit } from "@/modules/core/audit/service";
 import { requireSession } from "@/modules/core/auth/guards";
 import { formText } from "@/modules/core/auth/schemas";
 import { getRequestMeta } from "@/modules/core/auth/session";
+import { queueNotification } from "@/modules/core/notifications/dispatch";
 import { ensureCompetencies } from "@/modules/siga/siee-grades/queries";
 import { resolveCourseAccess } from "./access";
 import { createLinkedSieeColumn, syncSubmissionScoreToSiee } from "./grade-sync/sync";
@@ -351,13 +352,28 @@ export async function createActivityAction(
       tx,
     );
 
-    return { ok: true as const };
+    return { ok: true as const, activityId: created!.id };
   }).catch((err: unknown) => ({
     ok: false as const,
     message: err instanceof Error ? err.message : "No pudimos crear la tarea.",
   }));
 
   if (!txResult.ok) return { status: "error", message: txResult.message };
+
+  // Aviso por correo a los acudientes del grupo del curso (en segundo plano).
+  queueNotification({
+    category: "TASK",
+    eventKey: `task:${txResult.activityId}`,
+    entityType: "activity",
+    entityId: txResult.activityId,
+    actorUserId: actor.id,
+    audience: { kind: "course", courseAssignmentId: input.courseAssignmentId },
+    content: {
+      title: cleanTitle,
+      subjectName: access.course.subjectName,
+      dueDate: dueDate?.toISOString(),
+    },
+  });
 
   refresh();
   return {

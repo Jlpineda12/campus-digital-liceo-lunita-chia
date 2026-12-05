@@ -8,7 +8,6 @@ import { db } from "@/db";
 import {
   academicYears,
   billingCharges,
-  billingPayments,
   certificates,
   enrollments,
   grades,
@@ -32,6 +31,7 @@ import {
   SCHOOL_MONTH_LABELS,
   summarizeAccount,
 } from "./calculator";
+import { applyChargePayment } from "./ledger";
 
 export interface CarteraActionState {
   status: "idle" | "success" | "error";
@@ -167,57 +167,46 @@ export async function recordPaymentAction(
     return { status: "error", message: `El monto supera el saldo pendiente ($${pending.toLocaleString("es-CO")}).` };
   }
 
-  const newPaid = charge.paidCop + input.amountCop;
-  const today = todayInBogota();
-  const nextStatus = deriveChargeStatus(
-    {
-      amountCop: charge.amountCop,
-      discountCop: charge.discountCop,
-      paidCop: newPaid,
-      dueDate: charge.dueDate,
-    },
-    today,
-  );
-
-  const receiptNumber = `REC-${today.slice(0, 4)}-${randomBytes(3).toString("hex").toUpperCase()}`;
   const { ip } = await getRequestMeta();
 
-  await db.transaction(async (tx) => {
-    const [payment] = await tx
-      .insert(billingPayments)
-      .values({
-        chargeId: charge.id,
-        amountCop: input.amountCop,
-        channel: input.channel,
-        referenceCode: sanitizeAulaText(input.referenceCode),
-        receiptNumber,
-        notes: sanitizeAulaText(input.notes),
-        recordedBy: actor.id,
-      })
-      .returning({ id: billingPayments.id });
-
-    await tx
-      .update(billingCharges)
-      .set({ paidCop: newPaid, status: nextStatus, updatedAt: new Date() })
-      .where(eq(billingCharges.id, charge.id));
-
+  // `applyChargePayment` bloquea la fila del cobro: dos registros simultáneos no abonan dos veces.
+  const result = await db.transaction(async (tx) => {
+    const res = await applyChargePayment(tx, {
+      chargeId: charge.id,
+      amountCop: input.amountCop,
+      channel: input.channel,
+      referenceCode: sanitizeAulaText(input.referenceCode),
+      recordedBy: actor.id,
+      paidAt: new Date(),
+      notes: sanitizeAulaText(input.notes),
+    });
+    if (res.kind !== "applied") return res;
     await recordAudit(
       {
         actorUserId: actor.id,
         action: "BILLING_PAYMENT_RECORDED",
         entityType: "billing_payment",
-        entityId: payment!.id,
+        entityId: res.paymentId,
         after: {
           chargeId: charge.id,
-          amountCop: input.amountCop,
+          amountCop: res.appliedCop,
           channel: input.channel,
-          receiptNumber,
+          receiptNumber: res.receipt,
         },
         ipAddress: ip,
       },
       tx,
     );
+    return res;
   });
+
+  if (result.kind === "duplicate") {
+    return { status: "error", message: `Esa referencia ya está registrada en esta cuota (recibo ${result.receipt}).` };
+  }
+  if (result.kind !== "applied") {
+    return { status: "error", message: "El monto supera el saldo pendiente de la cuota." };
+  }
+  const receiptNumber = result.receipt;
 
   refresh();
   return {
@@ -361,6 +350,21 @@ export async function applyDiscountOrWaiveAction(
   if (!charge) return { status: "error", message: "Cobro no encontrado." };
   if (input.discountCop > charge.amountCop) {
     return { status: "error", message: "El descuento no puede superar el valor base de la cuota." };
+  }
+  // Un descuento o exoneración no puede "esconder" dinero ya recibido: el saldo a
+  // favor quedaría sin rastro. Lo pagado de más se gestiona como devolución.
+  if (charge.paidCop > 0 && input.waive) {
+    return {
+      status: "error",
+      message: `Esta cuota ya tiene abonos por $${charge.paidCop.toLocaleString("es-CO")}. Aplica un descuento por el saldo en lugar de exonerarla.`,
+    };
+  }
+  if (!input.waive && charge.amountCop - input.discountCop < charge.paidCop) {
+    const max = Math.max(0, charge.amountCop - charge.paidCop);
+    return {
+      status: "error",
+      message: `Ya se pagaron $${charge.paidCop.toLocaleString("es-CO")} de esta cuota: el descuento máximo es $${max.toLocaleString("es-CO")}.`,
+    };
   }
 
   const nextStatus = input.waive

@@ -5,3 +5,5 @@ export * from "./aula";
 export * from "./matriculas";
 export * from "./migration";
 export * from "./audit";
+export * from "./notifications";
+export * from "./security";

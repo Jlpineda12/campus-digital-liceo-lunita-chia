@@ -2,6 +2,7 @@ import { CalendarDays, CheckCircle2, Clock, MessageSquareText, UserRound } from 
 import { revealStyle } from "@/components/dashboard/parts";
 import { Chip } from "@/components/ui/Chip";
 import { TactileCard } from "@/components/ui/TactileCard";
+import { can } from "@/modules/core/auth/permissions";
 import { ROLE_META, type Role } from "@/modules/core/auth/roles";
 import {
   canGuardianAcknowledge,
@@ -54,7 +55,7 @@ export function ObserverTimeline({
         const status = getObserverWorkflowStatus(entry);
         const statusMeta = WORKFLOW_STATUS_LABELS[status];
         const allowStatement = viewerRole === "STUDENT" && canStudentAddStatement(entry);
-        const allowAck = viewerRole === "GUARDIAN" && canGuardianAcknowledge(entry);
+        const allowAck = can(viewerRole, "observer.acknowledge") && canGuardianAcknowledge(entry);
 
         return (
           <TactileCard

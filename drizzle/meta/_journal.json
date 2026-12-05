@@ -50,6 +50,62 @@
       "when": 1795758769247,
       "tag": "0006_faithful_stature",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796392751078,
+      "tag": "0007_careless_synch",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796405034410,
+      "tag": "0008_brief_wild_child",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796410796796,
+      "tag": "0009_living_network",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796411063392,
+      "tag": "0010_deep_mordo",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796411799018,
+      "tag": "0011_student_credentials",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796411875693,
+      "tag": "0012_email_notifications",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796412268094,
+      "tag": "0013_credential_approval",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1796443937263,
+      "tag": "0014_security_mfa",
+      "breakpoints": true
     }
   ]
 }

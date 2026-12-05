@@ -1,5 +1,7 @@
+import { sql } from "drizzle-orm";
 import {
   boolean,
+  check,
   index,
   integer,
   pgEnum,
@@ -69,9 +71,25 @@ export const PAYMENT_CHANNELS = [
   "PSE",
   "BANK_TRANSFER",
   "CASH_OFFICE",
+  "CARD",
 ] as const;
 export type PaymentChannel = (typeof PAYMENT_CHANNELS)[number];
 export const paymentChannel = pgEnum("payment_channel", PAYMENT_CHANNELS);
+
+/** Seguimiento del registro del estudiante en el SIMAT (MEN). */
+export const SIMAT_STATUSES = ["PENDING", "REPORTED", "OBSERVED"] as const;
+export type SimatStatus = (typeof SIMAT_STATUSES)[number];
+export const simatStatus = pgEnum("simat_status", SIMAT_STATUSES);
+
+/** Reporte de pago hecho por la familia (llave Bre-B, Nequi, transferencia). */
+export const PAYMENT_REPORT_STATUSES = ["PENDING", "VERIFIED", "REJECTED"] as const;
+export type PaymentReportStatus = (typeof PAYMENT_REPORT_STATUSES)[number];
+export const paymentReportStatus = pgEnum("payment_report_status", PAYMENT_REPORT_STATUSES);
+
+/** Estados de una transacción en la pasarela (Wompi: PSE, Nequi, tarjeta). */
+export const ONLINE_PAYMENT_STATUSES = ["PENDING", "APPROVED", "DECLINED", "VOIDED", "ERROR"] as const;
+export type OnlinePaymentStatus = (typeof ONLINE_PAYMENT_STATUSES)[number];
+export const onlinePaymentStatus = pgEnum("online_payment_status", ONLINE_PAYMENT_STATUSES);
 
 /** Solicitud de matrícula (Familia Nueva o Renovación) con consentimiento Ley 1581. */
 export const admissionApplications = pgTable(
@@ -98,6 +116,19 @@ export const admissionApplications = pgTable(
     studentEps: text("student_eps").notNull().default(""),
     studentBloodType: text("student_blood_type").notNull().default(""),
     previousSchool: text("previous_school").notNull().default(""),
+    // Variables de caracterización para el SIMAT (ver modules/matriculas/simat.ts).
+    // Las sensibles (etnia, discapacidad, víctima) admiten "No informa" (Ley 1581, art. 6).
+    studentSex: text("student_sex"),
+    birthCountry: text("birth_country"),
+    birthDepartment: text("birth_department"),
+    birthMunicipality: text("birth_municipality"),
+    residenceMunicipality: text("residence_municipality"),
+    residenceZone: text("residence_zone"),
+    socioeconomicStratum: smallint("socioeconomic_stratum"),
+    sisbenGroup: text("sisben_group"),
+    ethnicGroup: text("ethnic_group"),
+    disabilityType: text("disability_type"),
+    conflictVictim: text("conflict_victim"),
     // Datos del acudiente / responsable financiero
     guardianFirstName: text("guardian_first_name").notNull(),
     guardianLastName: text("guardian_last_name").notNull(),
@@ -130,6 +161,14 @@ export const admissionApplications = pgTable(
     /** Fecha en que la familia reportó el pago: define si el pronto pago se confirma. */
     paymentReportedAt: timestamptz("payment_reported_at"),
     paymentVerifiedAt: timestamptz("payment_verified_at"),
+    /** Secretaría que confirmó el ingreso del pago de matrícula. */
+    paymentVerifiedBy: uuid("payment_verified_by").references(() => users.id, { onDelete: "set null" }),
+    /** Monto realmente recibido según el extracto (puede diferir del estimado). */
+    paymentAmountCop: integer("payment_amount_cop"),
+    /** Soporte rechazado: la familia debe volver a reportar el pago. */
+    paymentRejectedAt: timestamptz("payment_rejected_at"),
+    /** Observación de Secretaría sobre el soporte de pago (visible para la familia). */
+    paymentReviewNote: text("payment_review_note").notNull().default(""),
     // Revisión Coordinación y Formalización Secretaría
     academicReviewedBy: uuid("academic_reviewed_by").references(() => users.id, { onDelete: "set null" }),
     academicReviewedAt: timestamptz("academic_reviewed_at"),
@@ -140,10 +179,16 @@ export const admissionApplications = pgTable(
     }),
     formalizedBy: uuid("formalized_by").references(() => users.id, { onDelete: "set null" }),
     formalizedAt: timestamptz("formalized_at"),
+    // Registro en el SIMAT (lo hace Secretaría en sistemamatriculas.gov.co)
+    simatStatus: simatStatus("simat_status").notNull().default("PENDING"),
+    simatReportedAt: timestamptz("simat_reported_at"),
+    simatReportedBy: uuid("simat_reported_by").references(() => users.id, { onDelete: "set null" }),
+    simatNote: text("simat_note").notNull().default(""),
     createdAt: createdAt(),
     updatedAt: timestamptz("updated_at").notNull().defaultNow(),
   },
   (t) => [
+    index("admission_applications_simat_idx").on(t.targetYear, t.simatStatus),
     index("admission_applications_status_idx").on(t.status, t.createdAt),
     index("admission_applications_guardian_doc_idx").on(t.guardianDocNumber),
     index("admission_applications_student_doc_idx").on(t.studentDocNumber),
@@ -224,4 +269,92 @@ export const billingPayments = pgTable(
     paidAt: timestamptz("paid_at").notNull().defaultNow(),
   },
   (t) => [index("billing_payments_charge_idx").on(t.chargeId, t.paidAt)],
+);
+
+/* ---------------------------------------------------------------------------
+   Recaudo: medios de pago del colegio, reportes de las familias y pasarela PSE
+   --------------------------------------------------------------------------- */
+
+/**
+ * Datos de recaudo que ven las familias (fila única, id = 1). Los secretos de la
+ * pasarela NUNCA se guardan aquí: viven en variables de entorno del servidor.
+ */
+export const paymentSettings = pgTable("payment_settings", {
+  id: smallint("id").primaryKey().default(1),
+  breBKeyType: text("bre_b_key_type").notNull().default(""),
+  breBKey: text("bre_b_key").notNull().default(""),
+  nequiNumber: text("nequi_number").notNull().default(""),
+  bankName: text("bank_name").notNull().default(""),
+  bankAccountType: text("bank_account_type").notNull().default(""),
+  bankAccountNumber: text("bank_account_number").notNull().default(""),
+  accountHolder: text("account_holder").notNull().default(""),
+  holderNit: text("holder_nit").notNull().default(""),
+  /** Día del mes en que vence la pensión (1–28). */
+  tuitionDueDay: smallint("tuition_due_day").notNull().default(10),
+  instructions: text("instructions").notNull().default(""),
+  updatedBy: uuid("updated_by").references(() => users.id, { onDelete: "set null" }),
+  updatedAt: timestamptz("updated_at").notNull().defaultNow(),
+}, (t) => [check("payment_settings_singleton", sql`${t.id} = 1`)]);
+
+/** Pago que la familia dice haber hecho; Secretaría lo coteja con el extracto. */
+export const paymentReports = pgTable(
+  "payment_reports",
+  {
+    id: id(),
+    chargeId: uuid("charge_id")
+      .notNull()
+      .references(() => billingCharges.id, { onDelete: "cascade" }),
+    reportedBy: uuid("reported_by").references(() => users.id, { onDelete: "set null" }),
+    channel: paymentChannel("channel").notNull(),
+    referenceCode: text("reference_code").notNull(),
+    amountCop: integer("amount_cop").notNull(),
+    paidOn: isoDate("paid_on").notNull(),
+    receiptKey: text("receipt_key"),
+    status: paymentReportStatus("status").notNull().default("PENDING"),
+    reviewNote: text("review_note").notNull().default(""),
+    reviewedBy: uuid("reviewed_by").references(() => users.id, { onDelete: "set null" }),
+    reviewedAt: timestamptz("reviewed_at"),
+    billingPaymentId: uuid("billing_payment_id").references(() => billingPayments.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("payment_reports_status_idx").on(t.status, t.createdAt),
+    index("payment_reports_charge_idx").on(t.chargeId),
+    index("payment_reports_reporter_idx").on(t.reportedBy, t.createdAt),
+    // La misma referencia bancaria no puede reportarse dos veces para un cobro.
+    uniqueIndex("payment_reports_charge_ref_uq")
+      .on(t.chargeId, t.referenceCode)
+      .where(sql`${t.status} <> 'REJECTED'`),
+  ],
+);
+
+/**
+ * Transacción en línea (Wompi: PSE, Nequi, tarjeta). Se crea al iniciar el pago
+ * y solo se abona en cartera cuando la pasarela la confirma (evento firmado o
+ * consulta con la llave privada). El monto se compara con el esperado.
+ */
+export const onlinePayments = pgTable(
+  "online_payments",
+  {
+    id: id(),
+    reference: text("reference").notNull().unique(),
+    provider: text("provider").notNull().default("WOMPI"),
+    chargeId: uuid("charge_id").references(() => billingCharges.id, { onDelete: "set null" }),
+    applicationId: uuid("application_id").references(() => admissionApplications.id, { onDelete: "set null" }),
+    amountCop: integer("amount_cop").notNull(),
+    status: onlinePaymentStatus("status").notNull().default("PENDING"),
+    providerTxId: text("provider_tx_id"),
+    paymentMethod: text("payment_method"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    billingPaymentId: uuid("billing_payment_id").references(() => billingPayments.id, { onDelete: "set null" }),
+    appliedAt: timestamptz("applied_at"),
+    /** Motivo cuando la pasarela aprobó algo que no cuadra (monto o moneda). */
+    anomaly: text("anomaly"),
+    createdAt: createdAt(),
+    updatedAt: timestamptz("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    index("online_payments_status_idx").on(t.status, t.createdAt),
+    uniqueIndex("online_payments_provider_tx_uq").on(t.providerTxId),
+  ],
 );

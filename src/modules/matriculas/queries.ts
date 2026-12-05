@@ -77,6 +77,10 @@ export interface AdmissionApplicationDetail {
   paymentChannel: PaymentChannel | null;
   paymentReference: string | null;
   hasPaymentReceipt: boolean;
+  /** Seguimiento del pago: verificado o rechazado por Secretaría (con observación). */
+  paymentVerifiedAt: Date | null;
+  paymentRejectedAt: Date | null;
+  paymentReviewNote: string;
   reviewNotes: string;
   assignedGroupId: string | null;
   formalizedAt: Date | null;
@@ -107,6 +111,8 @@ export interface AvailableGroupOption {
   gradeName: string;
   capacity: number;
   enrolledCount: number;
+  /** Año lectivo del grupo: una solicitud solo se formaliza en un grupo de su año. */
+  year: number;
 }
 
 export async function listPublicGradesForAdmission(): Promise<PublicGradeOption[]> {
@@ -218,6 +224,9 @@ export async function lookupPublicApplication(
     paymentChannel: row.app.paymentChannel,
     paymentReference: row.app.paymentReference,
     hasPaymentReceipt: Boolean(row.app.paymentReceiptKey),
+    paymentVerifiedAt: row.app.paymentVerifiedAt,
+    paymentRejectedAt: row.app.paymentRejectedAt,
+    paymentReviewNote: row.app.paymentReviewNote,
     reviewNotes: row.app.reviewNotes,
     assignedGroupId: row.app.assignedGroupId,
     formalizedAt: row.app.formalizedAt,
@@ -249,7 +258,8 @@ export async function listGuardianRenewalCandidates(
       .select({ id: grades.id, name: grades.name, displayOrder: grades.displayOrder })
       .from(grades)
       .orderBy(asc(grades.displayOrder)),
-    db.select({ id: academicYears.id }).from(academicYears).where(eq(academicYears.isCurrent, true)).limit(1),
+    // Las solicitudes son para el año de admisiones (2027): sus grupos, no los del año en curso.
+    db.select({ id: academicYears.id }).from(academicYears).where(eq(academicYears.year, ADMISSIONS_TARGET_YEAR)).limit(1),
   ]);
 
   const linked = await db
@@ -297,9 +307,12 @@ export async function listGuardianRenewalCandidates(
   });
 }
 
+/** Año lectivo al que apuntan las solicitudes del portal de matrículas. */
+export const ADMISSIONS_TARGET_YEAR = 2027;
+
 /** Bandeja institucional de solicitudes y cupos por grupo para `/admin/matriculas`. */
 export async function listStaffAdmissionsData(statusFilter?: AdmissionStatus) {
-  const [allApps, countByStatusRows, currentYear] = await Promise.all([
+  const [allApps, countByStatusRows] = await Promise.all([
     db
       .select({
         app: admissionApplications,
@@ -319,34 +332,32 @@ export async function listStaffAdmissionsData(statusFilter?: AdmissionStatus) {
       })
       .from(admissionApplications)
       .groupBy(admissionApplications.status),
-    db.select({ id: academicYears.id }).from(academicYears).where(eq(academicYears.isCurrent, true)).limit(1),
   ]);
 
   const appIds = allApps.map((r) => r.app.id);
+  // Grupos de los años a los que apuntan las solicitudes (p. ej. 2027), no del año en curso.
+  const targetYears = [...new Set([ADMISSIONS_TARGET_YEAR, ...allApps.map((r) => r.app.targetYear)])];
   const [docs, groupRows] = await Promise.all([
     appIds.length > 0
       ? db.select().from(enrollmentDocuments).where(inArray(enrollmentDocuments.applicationId, appIds))
       : Promise.resolve([]),
-    currentYear[0]
-      ? db
-          .select({
-            id: groups.id,
-            gradeId: groups.gradeId,
-            name: groups.name,
-            gradeName: grades.name,
-            capacity: groups.capacity,
-            enrolledCount: sql<number>`count(${enrollments.id})::int`,
-          })
-          .from(groups)
-          .innerJoin(grades, eq(grades.id, groups.gradeId))
-          .leftJoin(
-            enrollments,
-            and(eq(enrollments.groupId, groups.id), eq(enrollments.status, "ACTIVE")),
-          )
-          .where(eq(groups.academicYearId, currentYear[0].id))
-          .groupBy(groups.id, grades.id)
-          .orderBy(asc(grades.displayOrder), asc(groups.name))
-      : Promise.resolve([]),
+    db
+      .select({
+        id: groups.id,
+        gradeId: groups.gradeId,
+        name: groups.name,
+        gradeName: grades.name,
+        capacity: groups.capacity,
+        enrolledCount: sql<number>`count(${enrollments.id})::int`,
+        year: academicYears.year,
+      })
+      .from(groups)
+      .innerJoin(grades, eq(grades.id, groups.gradeId))
+      .innerJoin(academicYears, eq(academicYears.id, groups.academicYearId))
+      .leftJoin(enrollments, and(eq(enrollments.groupId, groups.id), eq(enrollments.status, "ACTIVE")))
+      .where(inArray(academicYears.year, targetYears))
+      .groupBy(groups.id, grades.id, academicYears.id)
+      .orderBy(asc(grades.displayOrder), asc(groups.name)),
   ]);
 
   const docsByApp = new Map<string, Array<typeof enrollmentDocuments.$inferSelect>>();
@@ -404,6 +415,9 @@ export async function listStaffAdmissionsData(statusFilter?: AdmissionStatus) {
     paymentChannel: app.paymentChannel,
     paymentReference: app.paymentReference,
     hasPaymentReceipt: Boolean(app.paymentReceiptKey),
+    paymentVerifiedAt: app.paymentVerifiedAt,
+    paymentRejectedAt: app.paymentRejectedAt,
+    paymentReviewNote: app.paymentReviewNote,
     reviewNotes: app.reviewNotes,
     assignedGroupId: app.assignedGroupId,
     formalizedAt: app.formalizedAt,

@@ -1,8 +1,11 @@
 "use server";
 
 import { refresh } from "next/cache";
+import { eq } from "drizzle-orm";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
+import { db } from "@/db";
+import { users } from "@/db/schema";
 import { checkThrottle, recordAudit } from "@/modules/core/audit/service";
 import { LOGIN_POLICY } from "@/modules/core/security/throttle";
 import { CHILD_COOKIE, SESSION_TTL_MS } from "./cookies";
@@ -12,15 +15,18 @@ import { getDummyHash, verifyPassword } from "./password";
 import { completePasswordReset, requestPasswordReset } from "./password-reset";
 import { getLinkedStudentIds } from "./policies";
 import { resolvePostLoginPath } from "./redirects";
+import { hasCampusAccess } from "./roles";
 import {
   completeResetSchema,
   demoLoginSchema,
   formText,
+  loginKey,
   loginSchema,
   normalizeIdentifier,
   requestResetSchema,
   selectChildSchema,
 } from "./schemas";
+import { getMfaState, startMfaLoginChallenge } from "./mfa";
 import { createSession, destroySession, getRequestMeta } from "./session";
 import { findUserForLogin, findUserIdByDocument } from "./users";
 
@@ -31,7 +37,9 @@ export interface LoginState {
   identifier?: string;
 }
 
-const INVALID_CREDENTIALS = "El documento, correo o contraseña no coinciden. Revisa e intenta de nuevo.";
+const INVALID_CREDENTIALS = "El usuario, documento, correo o contraseña no coinciden. Revisa e intenta de nuevo.";
+const GUARDIAN_NO_ACCESS =
+  "Las familias entran con el usuario y la contraseña del estudiante que entrega Secretaría. Para pagar matrícula o pensiones usa el portal de Matrículas.";
 
 function waitMessage(retryAfterMs: number): string {
   const minutes = Math.ceil(retryAfterMs / 60000);
@@ -60,7 +68,7 @@ export async function loginAction(_prev: LoginState, formData: FormData): Promis
   }
 
   const { password, next, modulo } = parsed.data;
-  const identifier = normalizeIdentifier(parsed.data.identifier);
+  const identifier = loginKey(parsed.data.identifier);
   const { ip } = await getRequestMeta();
 
   // Límite dual (IP + cuenta) — REGLAS.md §3.2.
@@ -98,7 +106,20 @@ export async function loginAction(_prev: LoginState, formData: FormData): Promis
     };
   }
 
+  // Los acudientes ya no tienen acceso propio: la familia entra con la cuenta del estudiante.
+  if (!hasCampusAccess(user.role)) {
+    return { status: "error", message: GUARDIAN_NO_ACCESS, identifier: rawIdentifier };
+  }
+
+  // Segundo factor: con autenticador activo, la contraseña correcta solo abre el
+  // paso del código (5 min, 5 intentos). La sesión se crea al verificarlo.
+  if ((await getMfaState(user.id)).enabled) {
+    await startMfaLoginChallenge(user.id, resolvePostLoginPath({ next, modulo }), ip);
+    redirect("/login/verificacion");
+  }
+
   await createSession(user.id);
+  await db.update(users).set({ lastLoginAt: new Date() }).where(eq(users.id, user.id));
   await recordAudit({
     actorUserId: user.id,
     action: "USER_LOGIN",
@@ -106,6 +127,8 @@ export async function loginAction(_prev: LoginState, formData: FormData): Promis
     entityId: user.id,
     ipAddress: ip,
   });
+  // Contraseña temporal entregada por Secretaría: primero se define una propia.
+  if (user.mustChangePassword) redirect("/cambiar-clave");
   redirect(resolvePostLoginPath({ next, modulo }));
 }
 
@@ -119,7 +142,7 @@ export async function demoLoginAction(formData: FormData): Promise<void> {
     next: formText(formData, "next"),
     modulo: formText(formData, "modulo"),
   });
-  if (!parsed.success) redirect("/login");
+  if (!parsed.success || !hasCampusAccess(parsed.data.role)) redirect("/login");
 
   const userId = await findUserIdByDocument(DEMO_ACCOUNTS[parsed.data.role].documentNumber);
   if (!userId) redirect("/login?error=demo");

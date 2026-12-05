@@ -32,6 +32,11 @@ export const users = pgTable(
     documentNumber: text("document_number").notNull().unique(),
     /** Siempre en minúsculas. */
     email: text("email").unique(),
+    /**
+     * Usuario de acceso legible (`nombre.apellido`, minúsculas, sin tildes) que
+     * genera Secretaría al crear credenciales. Ver modules/core/credentials.
+     */
+    username: text("username").unique(),
     passwordHash: text("password_hash").notNull(),
     firstName: text("first_name").notNull(),
     lastName: text("last_name").notNull(),
@@ -39,9 +44,47 @@ export const users = pgTable(
     avatarUrl: text("avatar_url"),
     phone: text("phone"),
     isActive: boolean("is_active").notNull().default(true),
+    /** Contraseña temporal entregada por Secretaría: se exige cambiarla al ingresar. */
+    mustChangePassword: boolean("must_change_password").notNull().default(false),
+    lastLoginAt: timestamptz("last_login_at"),
     createdAt: createdAt(),
   },
   (t) => [index("users_role_idx").on(t.role)],
+);
+
+/**
+ * Credencial temporal emitida por Secretaría (una fila por usuario).
+ *
+ * La contraseña temporal se guarda CIFRADA (AES-256-GCM, llave del servidor
+ * `CREDENTIALS_ENCRYPTION_KEY`, ligada al id del usuario) solo para poder
+ * reimprimir o exportar las fichas de inicio de año. Se borra en cuanto la
+ * persona define su propia contraseña; el inicio de sesión siempre usa el hash.
+ */
+export const userCredentials = pgTable(
+  "user_credentials",
+  {
+    userId: uuid("user_id")
+      .primaryKey()
+      .references(() => users.id, { onDelete: "cascade" }),
+    tempPasswordEnc: text("temp_password_enc"),
+    issuedAt: timestamptz("issued_at").notNull().defaultNow(),
+    issuedBy: uuid("issued_by").references(() => users.id, { onDelete: "set null" }),
+    /**
+     * Cuenta creada automáticamente al matricular: queda «por aprobar» (sin
+     * contraseña utilizable) hasta que Secretaría da el acceso.
+     */
+    approvedAt: timestamptz("approved_at"),
+    approvedBy: uuid("approved_by").references(() => users.id, { onDelete: "set null" }),
+    /** Ficha impresa/exportada para entregar (pendiente → entregada). */
+    deliveredAt: timestamptz("delivered_at"),
+    deliveredBy: uuid("delivered_by").references(() => users.id, { onDelete: "set null" }),
+    /** Momento en que la persona reemplazó la contraseña temporal. */
+    passwordChangedAt: timestamptz("password_changed_at"),
+  },
+  (t) => [
+    index("user_credentials_issued_idx").on(t.issuedAt),
+    index("user_credentials_pending_idx").on(t.approvedAt),
+  ],
 );
 
 /** Sesiones HTTP-only. El token en claro solo vive en la cookie; aquí se guarda su SHA-256. */

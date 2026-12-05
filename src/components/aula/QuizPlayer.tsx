@@ -5,17 +5,19 @@ import {
   ArrowLeft,
   ArrowRight,
   Award,
-  Check,
-  CheckCircle2,
+  CalendarClock,
   Clock,
+  CloudOff,
+  CloudUpload,
+  Hourglass,
   Link2,
   Maximize2,
   Play,
   RotateCcw,
   Send,
+  ShieldCheck,
   Sparkles,
   X,
-  XCircle,
 } from "lucide-react";
 import { useActionState, useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { Chip } from "@/components/ui/Chip";
@@ -23,16 +25,17 @@ import { PerformanceBadge } from "@/components/ui/PerformanceBadge";
 import { pillButtonClass } from "@/components/ui/PillButton";
 import { emitToast } from "@/components/ui/ToastViewport";
 import type { AulaActionState } from "@/modules/aula/actions";
-import { startQuizAttemptAction, submitQuizAttemptAction } from "@/modules/aula/quizzes/actions";
-import type {
-  QuizWorkspaceData,
-  StudentQuizAttemptSummary,
-  StudentQuizQuestionView,
-} from "@/modules/aula/quizzes/queries";
+import { startQuizAttemptAction, saveQuizProgressAction, submitQuizAttemptAction } from "@/modules/aula/quizzes/actions";
+import { effectiveTimeLimit, GRADE_POLICY_LABELS, QUESTION_TYPE_LABELS } from "@/modules/aula/quizzes/engine";
+import type { PlayerQuestion, StudentAttemptView, StudentQuizData } from "@/modules/aula/quizzes/queries";
 import type { SieeScale } from "@/modules/siga/siee-grades/scale";
+import { isAnswered, OPTION_LETTERS, QuestionInput, QuestionPrompt } from "./quiz/QuestionInput";
+import { QuestionReview } from "./quiz/QuestionReview";
+import { ReadAloudButton } from "./quiz/ReadAloudButton";
 
 const INITIAL: AulaActionState = { status: "idle" };
-const LETTERS = ["A", "B", "C", "D", "E", "F"];
+const AUTOSAVE_DEBOUNCE_MS = 2500;
+const AUTOSAVE_HEARTBEAT_MS = 20_000;
 
 const dateFormat = new Intl.DateTimeFormat("es-CO", {
   day: "numeric",
@@ -44,20 +47,19 @@ const dateFormat = new Intl.DateTimeFormat("es-CO", {
 
 function formatCountdown(totalSeconds: number): string {
   const safe = Math.max(0, Math.floor(totalSeconds));
-  const mins = Math.floor(safe / 60);
-  const secs = safe % 60;
-  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+  const h = Math.floor(safe / 3600);
+  const m = Math.floor((safe % 3600) / 60);
+  const s = safe % 60;
+  const mm = String(m).padStart(2, "0");
+  const ss = String(s).padStart(2, "0");
+  return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
 }
 
-/** Anillo SVG de calificación SIEE (1.0–5.0) con acento cromático accesible. */
-function ScoreRingSvg({ score, percent }: { score: number; percent: number }) {
+function ScoreRing({ score, percent }: { score: number; percent: number }) {
   const radius = 44;
   const circumference = 2 * Math.PI * radius;
   const clamped = Math.max(0, Math.min(100, percent));
-  const offset = circumference - (clamped / 100) * circumference;
-  const strokeColor =
-    score >= 4.6 ? "#2F7D00" : score >= 4.0 ? "#0369A1" : score >= 3.0 ? "#B45309" : "#B91C1C";
-
+  const stroke = score >= 4.6 ? "#2F7D00" : score >= 4.0 ? "#0369A1" : score >= 3.0 ? "#B45309" : "#B91C1C";
   return (
     <div className="relative grid size-28 shrink-0 place-items-center">
       <svg viewBox="0 0 108 108" className="size-28 -rotate-90" aria-hidden="true">
@@ -67,624 +69,644 @@ function ScoreRingSvg({ score, percent }: { score: number; percent: number }) {
           cy="54"
           r={radius}
           fill="none"
-          stroke={strokeColor}
+          stroke={stroke}
           strokeWidth="9"
           strokeLinecap="round"
           strokeDasharray={circumference}
-          strokeDashoffset={offset}
+          strokeDashoffset={circumference - (clamped / 100) * circumference}
         />
       </svg>
       <div className="absolute inset-0 grid place-items-center text-center">
         <div>
-          <span className="block text-2xl leading-none font-black text-navy tabular-nums">
-            {score.toFixed(1)}
-          </span>
-          <span className="mt-0.5 block text-[0.68rem] font-bold text-muted tabular-nums">
-            {clamped}%
-          </span>
+          <span className="block text-2xl leading-none font-black text-navy tabular-nums">{score.toFixed(1)}</span>
+          <span className="mt-0.5 block text-[0.7rem] font-bold text-muted tabular-nums">{clamped}%</span>
         </div>
       </div>
     </div>
   );
 }
 
-/** Revisión detallada pregunta por pregunta de un intento ya calificado. */
-function AttemptReviewCard({
+function speakableText(q: PlayerQuestion): string {
+  const prompt = q.prompt.replace(/\{\{\d+\}\}/g, " espacio en blanco ");
+  if (q.type === "MATCHING") {
+    return `${prompt}. Elementos: ${q.shape.options.map((o) => o.label).join(", ")}. Parejas posibles: ${q.shape.right.map((o) => o.label).join(", ")}.`;
+  }
+  if (q.shape.options.length > 0) {
+    return `${prompt}. ${q.shape.options.map((o, i) => `Opción ${OPTION_LETTERS[i] ?? i + 1}: ${o.label}`).join(". ")}.`;
+  }
+  return prompt;
+}
+
+/* ===========================================================================
+   Intento en curso
+   =========================================================================== */
+
+type SaveState = "saved" | "saving" | "offline" | "idle";
+
+function ActiveAttempt({
+  courseAssignmentId,
+  data,
   attempt,
   questions,
-  syncToSiga,
-  scale,
 }: {
-  attempt: StudentQuizAttemptSummary;
-  questions: StudentQuizQuestionView[];
-  syncToSiga: boolean;
-  scale: SieeScale;
+  courseAssignmentId: string;
+  data: StudentQuizData;
+  attempt: StudentAttemptView;
+  questions: PlayerQuestion[];
 }) {
-  const evaluation = attempt.evaluation;
-  const score = attempt.finalScore ?? evaluation?.sieeScore ?? 1.0;
-  const percent = evaluation?.percent ?? 0;
-  const correctCount = evaluation?.perQuestion.filter((p) => p.isCorrect).length ?? 0;
+  const { quiz } = data;
+  const storageKey = `lunita:quiz:${attempt.id}`;
+  const [answers, setAnswers] = useState<Record<string, string[]>>(() => {
+    const server = attempt.answers;
+    if (typeof window === "undefined") return server;
+    try {
+      const local = JSON.parse(window.localStorage.getItem(storageKey) ?? "null") as Record<string, string[]> | null;
+      // Respaldo local (p. ej. se cayó el internet): se usa si tiene más avance que el servidor.
+      if (local && Object.keys(local).length > Object.keys(server).length) return local;
+    } catch {
+      /* respaldo ilegible: se ignora */
+    }
+    return server;
+  });
+  const [index, setIndex] = useState(0);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [zoom, setZoom] = useState<string | null>(null);
+  const [saveState, setSaveState] = useState<SaveState>("idle");
+  const [submitting, startSubmit] = useTransition();
+  const [clockOffset] = useState(() => Date.parse(data.serverNow) - Date.now());
+  const deadlineMs = attempt.deadlineAt ? new Date(attempt.deadlineAt).getTime() : null;
+  const [secondsLeft, setSecondsLeft] = useState<number | null>(() =>
+    deadlineMs ? Math.max(0, Math.ceil((deadlineMs - (Date.now() + clockOffset)) / 1000)) : null,
+  );
+
+  const answersRef = useRef(answers);
+  const dirtyRef = useRef(false);
+  const focusLossRef = useRef(0);
+  const submittedRef = useRef(false);
+  const debounceRef = useRef<number | null>(null);
+
+  const submit = useCallback(
+    (reason: "manual" | "time") => {
+      if (submittedRef.current) return;
+      submittedRef.current = true;
+      setConfirmOpen(false);
+      startSubmit(async () => {
+        const res = await submitQuizAttemptAction({
+          courseAssignmentId,
+          activityId: quiz.id,
+          attemptId: attempt.id,
+          answersByQuestion: answersRef.current,
+          focusLossDelta: Math.min(50, focusLossRef.current),
+        });
+        if (res.status === "success") {
+          try {
+            window.localStorage.removeItem(storageKey);
+          } catch {
+            /* sin almacenamiento local */
+          }
+          if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+          emitToast({
+            title: reason === "time" ? "Se acabó el tiempo" : "¡Cuestionario enviado!",
+            description: res.message,
+            tone: "success",
+          });
+        } else {
+          submittedRef.current = false;
+          emitToast({ title: "No pudimos enviar", description: res.message ?? "Intenta de nuevo.", tone: "error" });
+        }
+      });
+    },
+    [attempt.id, courseAssignmentId, quiz.id, storageKey],
+  );
+
+  const flush = useCallback(async () => {
+    if (!dirtyRef.current && focusLossRef.current === 0) return;
+    if (submittedRef.current) return;
+    dirtyRef.current = false;
+    const delta = Math.min(50, focusLossRef.current);
+    focusLossRef.current -= delta;
+    setSaveState("saving");
+    try {
+      const res = await saveQuizProgressAction({
+        courseAssignmentId,
+        attemptId: attempt.id,
+        answersByQuestion: answersRef.current,
+        focusLossDelta: delta,
+      });
+      if (res.status === "saved") setSaveState("saved");
+      else if (res.status === "closed") submit("time");
+      else {
+        dirtyRef.current = true;
+        setSaveState("offline");
+      }
+    } catch {
+      // Sin conexión: queda el respaldo local y se reintenta en el siguiente latido.
+      dirtyRef.current = true;
+      focusLossRef.current += delta;
+      setSaveState("offline");
+    }
+  }, [attempt.id, courseAssignmentId, submit]);
+
+  function updateAnswer(questionId: string, next: string[]) {
+    setAnswers((prev) => {
+      const merged = { ...prev, [questionId]: next };
+      answersRef.current = merged;
+      try {
+        window.localStorage.setItem(storageKey, JSON.stringify(merged));
+      } catch {
+        /* almacenamiento lleno o privado */
+      }
+      return merged;
+    });
+    dirtyRef.current = true;
+    if (debounceRef.current) window.clearTimeout(debounceRef.current);
+    debounceRef.current = window.setTimeout(() => void flush(), AUTOSAVE_DEBOUNCE_MS);
+  }
+
+  // Latido de autoguardado + guardado al ocultar la pestaña + registro de salidas en modo examen.
+  useEffect(() => {
+    const heartbeat = window.setInterval(() => void flush(), AUTOSAVE_HEARTBEAT_MS);
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") {
+        if (quiz.settings.examMode) focusLossRef.current += 1;
+        void flush();
+      } else if (quiz.settings.examMode && focusLossRef.current > 0) {
+        emitToast({
+          title: "Saliste de la pestaña del examen",
+          description: "Queda registrado para tu docente. Sigue respondiendo con calma.",
+          tone: "info",
+        });
+      }
+    };
+    const onOnline = () => void flush();
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("online", onOnline);
+    return () => {
+      window.clearInterval(heartbeat);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("online", onOnline);
+      if (debounceRef.current) window.clearTimeout(debounceRef.current);
+    };
+  }, [flush, quiz.settings.examMode]);
+
+  // Temporizador con reloj del servidor; al llegar a cero envía solo.
+  useEffect(() => {
+    if (!deadlineMs) return;
+    const tick = () => {
+      const left = Math.max(0, Math.ceil((deadlineMs - (Date.now() + clockOffset)) / 1000));
+      setSecondsLeft(left);
+      if (left === 0) submit("time");
+    };
+    const t = window.setInterval(tick, 1000);
+    return () => window.clearInterval(t);
+  }, [deadlineMs, clockOffset, submit]);
+
+  const safeIdx = Math.min(index, questions.length - 1);
+  const current = questions[safeIdx]!;
+  const answeredCount = questions.filter((q) => isAnswered(q, answers[q.id])).length;
+  const lowTime = secondsLeft !== null && secondsLeft <= 120;
+  const imgSrc = `/api/aula/archivos?tipo=quiz-imagen&id=${current.id}`;
 
   return (
-    <section aria-label="Resultado del cuestionario" className="grid gap-5">
-      <div className="card flex flex-wrap items-center justify-between gap-5 bg-white">
-        <div className="flex items-center gap-4">
-          <ScoreRingSvg score={score} percent={percent} />
-          <div>
-            <p className="text-xs font-extrabold tracking-wider text-sky-solid uppercase">
-              Intento #{attempt.attemptNumber}
-              {attempt.submittedAt ? ` · ${dateFormat.format(attempt.submittedAt)}` : ""}
-            </p>
-            <h2 className="mt-0.5 text-xl font-black text-navy">
-              {score >= 4.6
-                ? "¡Desempeño sobresaliente!"
-                : score >= 4.0
-                  ? "¡Muy buen trabajo!"
-                  : score >= 3.0
-                    ? "Cuestionario aprobado"
-                    : "Sigue practicando, puedes mejorar"}
-            </h2>
-            <p className="mt-1 text-sm text-muted">
-              Acertaste <strong className="text-navy">{correctCount}</strong> de{" "}
-              <strong className="text-navy">{questions.length}</strong>{" "}
-              {questions.length === 1 ? "pregunta" : "preguntas"}
-              {evaluation
-                ? ` (${evaluation.earnedPoints}/${evaluation.totalPoints} pts).`
-                : "."}
-            </p>
-            <div className="mt-2.5 flex flex-wrap items-center gap-2">
-              <PerformanceBadge score={score} scale={scale} />
-              {syncToSiga && (
-                <Chip tone="sky">
-                  <Link2 aria-hidden /> Sincronizado con SIGA
-                </Chip>
-              )}
-            </div>
+    <section aria-label="Cuestionario en curso" className="grid gap-4">
+      <div className="card sticky top-2 z-20 grid gap-3 bg-white/95 backdrop-blur-sm sm:top-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="rounded-pill bg-navy px-2.5 py-1 text-xs font-extrabold text-white tabular-nums">
+              {safeIdx + 1} de {questions.length}
+            </span>
+            <span className="text-xs font-semibold text-muted tabular-nums">{answeredCount} respondidas</span>
+            <span className="inline-flex items-center gap-1 text-xs font-semibold text-muted" aria-live="polite">
+              {saveState === "saving" ? (
+                <>
+                  <CloudUpload className="size-3.5" aria-hidden /> Guardando…
+                </>
+              ) : saveState === "offline" ? (
+                <span className="inline-flex items-center gap-1 text-orange-solid">
+                  <CloudOff className="size-3.5" aria-hidden /> Sin conexión: guardado en este dispositivo
+                </span>
+              ) : saveState === "saved" ? (
+                <>
+                  <CloudUpload className="size-3.5 text-green-solid" aria-hidden /> Guardado
+                </>
+              ) : null}
+            </span>
           </div>
+          {secondsLeft !== null && (
+            <div
+              role="timer"
+              aria-label={`Tiempo restante ${formatCountdown(secondsLeft)}`}
+              className={`inline-flex items-center gap-1.5 rounded-pill border px-3 py-1 text-sm font-black tabular-nums ${
+                lowTime ? "border-red-solid/40 bg-red-l text-red-solid" : "border-line-2 bg-cloud text-navy"
+              }`}
+            >
+              <Clock className="size-4" aria-hidden />
+              {formatCountdown(secondsLeft)}
+            </div>
+          )}
         </div>
+        <div className="h-2 overflow-hidden rounded-full bg-line" aria-hidden>
+          <div
+            className="h-full rounded-full bg-cobalt transition-[width] duration-300"
+            style={{ width: `${Math.round((answeredCount / questions.length) * 100)}%` }}
+          />
+        </div>
+        <nav aria-label="Ir a la pregunta" className="flex flex-wrap gap-1.5">
+          {questions.map((q, i) => {
+            const done = isAnswered(q, answers[q.id]);
+            return (
+              <button
+                key={q.id}
+                type="button"
+                onClick={() => setIndex(i)}
+                aria-current={i === safeIdx ? "step" : undefined}
+                aria-label={`Pregunta ${i + 1}${done ? " (respondida)" : ""}`}
+                className={`grid size-9 place-items-center rounded-control border text-xs font-extrabold tabular-nums ${
+                  i === safeIdx
+                    ? "border-navy bg-navy text-white"
+                    : done
+                      ? "border-green-solid/45 bg-green-l text-green-solid"
+                      : "border-line-2 bg-white text-muted hover:border-sky-solid hover:text-navy"
+                }`}
+              >
+                {i + 1}
+              </button>
+            );
+          })}
+        </nav>
       </div>
 
-      {evaluation && (
-        <div className="grid gap-3">
-          <h3 className="px-1 text-xs font-extrabold tracking-wider text-muted uppercase">
-            Revisión paso a paso
-          </h3>
-          <ol className="grid gap-3">
-            {questions.map((q, index) => {
-              const res = evaluation.perQuestion.find((p) => p.questionId === q.id);
-              const chosen = new Set(attempt.answersByQuestion[q.id] ?? []);
-              const correct = new Set(q.correctOptionIds ?? []);
-              const isOk = res?.isCorrect ?? false;
+      {quiz.settings.examMode && (
+        <p className="flex items-start gap-2 rounded-control border border-purple-solid/30 bg-purple-l/40 px-3 py-2 text-xs text-navy">
+          <ShieldCheck className="mt-0.5 size-4 shrink-0 text-purple-solid" aria-hidden />
+          Modo examen: tus respuestas se guardan solas. Si sales de esta pestaña, queda registrado para tu docente.
+        </p>
+      )}
 
-              return (
-                <li key={q.id} className="card grid gap-3 bg-white p-4">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="flex items-start gap-2.5">
-                      <span
-                        className={`mt-0.5 grid size-6 shrink-0 place-items-center rounded-full text-xs font-black text-white ${
-                          isOk ? "bg-green-solid" : "bg-red-solid"
-                        }`}
-                      >
-                        {index + 1}
-                      </span>
-                      <p className="text-sm font-bold text-navy">{q.prompt}</p>
-                    </div>
-                    <span
-                      className={`inline-flex shrink-0 items-center gap-1 rounded-pill px-2.5 py-0.5 text-xs font-bold tabular-nums ${
-                        isOk ? "bg-green-l text-green-solid" : "bg-red-l text-red-solid"
-                      }`}
-                    >
-                      {isOk ? (
-                        <CheckCircle2 className="size-3.5" aria-hidden />
-                      ) : (
-                        <XCircle className="size-3.5" aria-hidden />
-                      )}
-                      {res?.earnedPoints ?? 0}/{q.points} pts
-                    </span>
-                  </div>
+      <article className="card grid gap-5 bg-white p-5 sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Chip tone={current.type === "ESSAY" ? "purple" : "sky"}>{QUESTION_TYPE_LABELS[current.type]}</Chip>
+          <div className="flex items-center gap-2">
+            {quiz.settings.allowReadAloud && <ReadAloudButton text={speakableText(current)} />}
+            <span className="text-xs font-bold text-muted tabular-nums">
+              {current.points} {current.points === 1 ? "punto" : "puntos"}
+            </span>
+          </div>
+        </div>
 
-                  {q.hasImage && (
-                    <div className="pl-8">
-                      <figure className="inline-block max-w-md overflow-hidden rounded-control border border-line bg-bg-2/50 p-2">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src={`/api/aula/archivos?tipo=quiz-imagen&id=${q.id}`}
-                          alt={q.imageAlt || `Imagen de apoyo de la pregunta ${index + 1}`}
-                          className="max-h-52 w-auto max-w-full rounded bg-white object-contain"
-                        />
-                        {q.imageAlt && (
-                          <figcaption className="mt-1.5 text-[0.7rem] text-muted">{q.imageAlt}</figcaption>
-                        )}
-                      </figure>
-                    </div>
-                  )}
+        <QuestionPrompt
+          question={current}
+          value={answers[current.id]}
+          onChange={(next) => updateAnswer(current.id, next)}
+          disabled={submitting}
+        />
 
-                  <ul className="grid gap-1.5 pl-8">
-                    {q.options.map((opt, optIdx) => {
-                      const wasChosen = chosen.has(opt.id);
-                      const isRight = correct.has(opt.id);
-                      let style = "border-line bg-white text-ink-2";
-                      if (isRight && wasChosen) {
-                        style = "border-green-solid/50 bg-green-l/60 text-navy font-semibold";
-                      } else if (isRight) {
-                        style = "border-green-solid/40 bg-green-l/35 text-navy";
-                      } else if (wasChosen) {
-                        style = "border-red-solid/45 bg-red-l/60 text-red-solid font-semibold";
-                      }
+        {current.hasImage && (
+          <figure className="overflow-hidden rounded-card border border-line bg-bg-2/60 p-3">
+            <button
+              type="button"
+              onClick={() => setZoom(imgSrc)}
+              className="relative mx-auto flex justify-center rounded-control bg-white p-2"
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={imgSrc}
+                alt={current.imageAlt || `Imagen de la pregunta ${safeIdx + 1}`}
+                className="max-h-72 w-auto max-w-full rounded object-contain"
+              />
+              <span className="absolute right-3 bottom-3 inline-flex items-center gap-1 rounded-pill bg-navy/85 px-2.5 py-1 text-xs font-bold text-white">
+                <Maximize2 className="size-3.5" aria-hidden /> Ampliar
+              </span>
+            </button>
+            {current.imageAlt && <figcaption className="mt-2 text-center text-xs text-muted">{current.imageAlt}</figcaption>}
+          </figure>
+        )}
 
-                      return (
-                        <li
-                          key={opt.id}
-                          className={`flex items-center justify-between gap-2 rounded-control border px-3 py-2 text-xs ${style}`}
-                        >
-                          <span className="flex items-center gap-2">
-                            <span className="font-black text-muted">{LETTERS[optIdx] ?? "•"}.</span>
-                            <span>{opt.label}</span>
-                          </span>
-                          <span className="shrink-0 text-[0.7rem] font-bold">
-                            {isRight && wasChosen
-                              ? "Tu respuesta · Correcta"
-                              : isRight
-                                ? "Respuesta correcta"
-                                : wasChosen
-                                  ? "Tu respuesta"
-                                  : null}
-                          </span>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </li>
-              );
-            })}
-          </ol>
+        <QuestionInput
+          question={current}
+          value={answers[current.id] ?? []}
+          onChange={(next) => updateAnswer(current.id, next)}
+          disabled={submitting}
+        />
+
+        {confirmOpen ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-control border border-orange-solid/40 bg-orange-l/45 px-4 py-3">
+            <p className="flex items-start gap-2 text-sm text-navy">
+              <AlertTriangle className="mt-0.5 size-4 shrink-0 text-orange-solid" aria-hidden />
+              {answeredCount < questions.length
+                ? `Tienes ${questions.length - answeredCount} sin responder. ¿Enviar de todas formas?`
+                : "Respondiste todo. ¿Listo para enviar?"}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" onClick={() => setConfirmOpen(false)} className={pillButtonClass({ variant: "outline", size: "sm" })}>
+                Revisar
+              </button>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => submit("manual")}
+                className={pillButtonClass({ variant: "navy", size: "sm" })}
+              >
+                <Send aria-hidden /> {submitting ? "Calificando…" : "Sí, enviar"}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
+            <button
+              type="button"
+              disabled={safeIdx === 0}
+              onClick={() => setIndex((i) => Math.max(0, i - 1))}
+              className={pillButtonClass({ variant: "outline", size: "sm" })}
+            >
+              <ArrowLeft aria-hidden /> Anterior
+            </button>
+            <div className="flex flex-wrap gap-2">
+              {safeIdx < questions.length - 1 && (
+                <button
+                  type="button"
+                  onClick={() => setIndex((i) => Math.min(questions.length - 1, i + 1))}
+                  className={pillButtonClass({ variant: "navy", size: "sm" })}
+                >
+                  Siguiente <ArrowRight aria-hidden />
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => {
+                  void flush();
+                  setConfirmOpen(true);
+                }}
+                className={pillButtonClass({ variant: safeIdx === questions.length - 1 ? "navy" : "outline", size: "sm" })}
+              >
+                <Send aria-hidden /> Finalizar
+              </button>
+            </div>
+          </div>
+        )}
+      </article>
+
+      {zoom && (
+        <div className="fixed inset-0 z-60 grid place-items-center bg-navy/75 p-4" onClick={() => setZoom(null)}>
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Imagen ampliada"
+            onClick={(e) => e.stopPropagation()}
+            className="card max-h-[92dvh] max-w-4xl overflow-auto bg-white p-3"
+          >
+            <div className="mb-2 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setZoom(null)}
+                aria-label="Cerrar imagen"
+                className="grid size-10 place-items-center rounded-control text-muted hover:bg-cloud hover:text-navy"
+              >
+                <X className="size-5" aria-hidden />
+              </button>
+            </div>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={zoom} alt="Imagen del ejercicio" className="mx-auto max-h-[80dvh] w-auto max-w-full object-contain" />
+          </div>
         </div>
       )}
     </section>
   );
 }
 
-/** Experiencia interactiva de cuestionario para estudiantes y vista de resultados para acudientes. */
+/* ===========================================================================
+   Portada + resultados
+   =========================================================================== */
+
+function AttemptResult({ data, attempt, scale }: { data: StudentQuizData; attempt: StudentAttemptView; scale: SieeScale }) {
+  const { quiz, reviewQuestions } = data;
+  if (attempt.needsReview) {
+    return (
+      <section className="card flex items-start gap-3 bg-white">
+        <Hourglass className="mt-0.5 size-5 shrink-0 text-purple-solid" aria-hidden />
+        <div>
+          <h2 className="text-base font-black text-navy">Enviado · pendiente de revisión</h2>
+          <p className="mt-1 text-sm text-muted">
+            Tu docente está calificando las preguntas abiertas. Cuando termine verás aquí tu nota definitiva
+            {quiz.syncToSiga ? " y se subirá sola a tu boletín." : "."}
+          </p>
+        </div>
+      </section>
+    );
+  }
+  const ev = attempt.evaluation;
+  const score = attempt.finalScore ?? ev?.sieeScore ?? null;
+  const byQ = new Map((ev?.perQuestion ?? []).map((p) => [p.questionId, p]));
+  const reviewById = new Map(reviewQuestions.map((q) => [q.id, q]));
+  const showList = attempt.showKeys && ev && ev.perQuestion.length > 0;
+
+  return (
+    <section aria-label="Resultado" className="grid gap-4">
+      <div className="card flex flex-wrap items-center gap-5 bg-white">
+        {score !== null && <ScoreRing score={score} percent={ev?.percent ?? 0} />}
+        <div className="min-w-0 flex-1">
+          <p className="text-xs font-extrabold tracking-wider text-sky-solid uppercase">
+            Intento #{attempt.attemptNumber}
+            {attempt.submittedAt ? ` · ${dateFormat.format(new Date(attempt.submittedAt))}` : ""}
+            {attempt.closedReason === "TIME_UP" ? " · cerrado por tiempo" : ""}
+          </p>
+          <h2 className="mt-0.5 text-xl font-black text-navy">
+            {score === null
+              ? "Resultado registrado"
+              : score >= 4.6
+                ? "¡Desempeño sobresaliente!"
+                : score >= 4.0
+                  ? "¡Muy buen trabajo!"
+                  : score >= 3.0
+                    ? "Aprobado"
+                    : "Sigue practicando, puedes mejorar"}
+          </h2>
+          {ev && (
+            <p className="mt-1 text-sm text-muted">
+              {ev.correctCount} de {ev.totalQuestions} correctas · {ev.earnedPoints}/{ev.totalPoints} puntos
+            </p>
+          )}
+          <div className="mt-2 flex flex-wrap gap-2">
+            {score !== null && <PerformanceBadge score={score} scale={scale} />}
+            {quiz.syncToSiga && (
+              <Chip tone="sky">
+                <Link2 aria-hidden /> En tu boletín SIGA ({GRADE_POLICY_LABELS[quiz.settings.gradePolicy].toLowerCase()})
+              </Chip>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {!attempt.showKeys && (
+        <p className="rounded-control border border-line bg-cloud/60 px-4 py-3 text-sm text-navy">
+          {quiz.settings.reviewMode === "SCORE_ONLY"
+            ? "Tu docente configuró este cuestionario para mostrar solo la nota."
+            : quiz.dueDate
+              ? `Las respuestas correctas se publican después del cierre (${dateFormat.format(new Date(quiz.dueDate))}).`
+              : "Las respuestas correctas se publican cuando termines tus intentos."}
+        </p>
+      )}
+
+      {showList && (
+        <ol className="grid gap-3">
+          {attempt.questionIds.map((qid, i) => {
+            const q = reviewById.get(qid);
+            if (!q) return null;
+            return (
+              <QuestionReview
+                key={qid}
+                index={i}
+                question={q}
+                answer={attempt.answers[qid] ?? []}
+                result={byQ.get(qid) ?? null}
+                manual={attempt.manual[qid] ?? null}
+              />
+            );
+          })}
+        </ol>
+      )}
+    </section>
+  );
+}
+
 export function QuizPlayer({
   courseAssignmentId,
-  workspace,
+  data,
   canSubmit,
   isGuardian,
   scale,
 }: {
   courseAssignmentId: string;
-  workspace: QuizWorkspaceData;
+  data: StudentQuizData;
   canSubmit: boolean;
   isGuardian: boolean;
   scale: SieeScale;
 }) {
-  const { quiz, questions, activeAttempt, completedAttempts } = workspace;
+  const { quiz, completed, accommodation } = data;
   const [startState, startAction, starting] = useActionState(startQuizAttemptAction, INITIAL);
+  const [now] = useState(() => Date.parse(data.serverNow));
 
-  // Estado del runner en vivo
-  const [currentIndex, setCurrentIndex] = useState(0);
-  const [answers, setAnswers] = useState<Record<string, string[]>>(
-    () => activeAttempt?.answersByQuestion ?? {},
-  );
-  const [confirmOpen, setConfirmOpen] = useState(false);
-  const [zoomImage, setZoomImage] = useState<{ src: string; alt: string } | null>(null);
-  const [submitState, setSubmitState] = useState<AulaActionState>(INITIAL);
-  const [submitting, startSubmitTransition] = useTransition();
-  const autoSubmittedRef = useRef(false);
-
-  const deadlineMs = useMemo(() => {
-    if (!activeAttempt || !quiz.timeLimitMinutes) return null;
-    return new Date(activeAttempt.startedAt).getTime() + quiz.timeLimitMinutes * 60_000;
-  }, [activeAttempt, quiz.timeLimitMinutes]);
-
-  const [secondsLeft, setSecondsLeft] = useState<number | null>(() => {
-    if (!deadlineMs) return null;
-    return Math.max(0, Math.ceil((deadlineMs - Date.now()) / 1000));
-  });
-
-  const handleSubmitAttempt = useCallback(() => {
-    if (!activeAttempt || submitting) return;
-    setConfirmOpen(false);
-    startSubmitTransition(async () => {
-      const res = await submitQuizAttemptAction({
-        courseAssignmentId,
-        activityId: quiz.id,
-        attemptId: activeAttempt.id,
-        answersByQuestion: answers,
-      });
-      setSubmitState(res);
-      if (res.status === "success") {
-        emitToast({ title: "¡Cuestionario calificado!", description: res.message, tone: "success" });
-      } else if (res.status === "error" && res.message) {
-        emitToast({ title: "Revisa tu envío", description: res.message, tone: "error" });
-      }
-    });
-  }, [activeAttempt, answers, courseAssignmentId, quiz.id, submitting]);
-
-  // Temporizador en vivo con auto-envío al agotarse el tiempo
   useEffect(() => {
-    if (!deadlineMs || !activeAttempt) return;
-    const tick = () => {
-      const left = Math.max(0, Math.ceil((deadlineMs - Date.now()) / 1000));
-      setSecondsLeft(left);
-      if (left === 0 && !autoSubmittedRef.current) {
-        autoSubmittedRef.current = true;
-        handleSubmitAttempt();
-      }
-    };
-    tick();
-    const timer = window.setInterval(tick, 1000);
-    return () => window.clearInterval(timer);
-  }, [deadlineMs, activeAttempt, handleSubmitAttempt]);
-
-  /* -------------------------------------------------------------------------
-     MODO 1: INTENTO ACTIVO EN CURSO (Runner enfocado sin distracciones)
-     ------------------------------------------------------------------------- */
-  if (activeAttempt && questions.length > 0) {
-    const safeIdx = Math.min(currentIndex, questions.length - 1);
-    const currentQ = questions[safeIdx]!;
-    const selectedIds = answers[currentQ.id] ?? [];
-    const answeredCount = questions.filter((q) => (answers[q.id]?.length ?? 0) > 0).length;
-    const progressPct = Math.round((answeredCount / questions.length) * 100);
-    const isMulti = currentQ.questionType === "MULTI_CHOICE";
-    const isLowTime = secondsLeft !== null && secondsLeft <= 120;
-
-    function toggleOption(optionId: string) {
-      setAnswers((prev) => {
-        const cur = prev[currentQ.id] ?? [];
-        if (isMulti) {
-          const next = cur.includes(optionId) ? cur.filter((id) => id !== optionId) : [...cur, optionId];
-          return { ...prev, [currentQ.id]: next };
-        }
-        return { ...prev, [currentQ.id]: [optionId] };
-      });
+    if (startState.status === "error" && startState.message) {
+      emitToast({ title: "No se pudo iniciar", description: startState.message, tone: "error" });
     }
+  }, [startState]);
 
+  const minutes = effectiveTimeLimit(quiz.timeLimitMinutes, accommodation.extraTimePercent);
+  const allowed = quiz.maxAttempts + accommodation.extraAttempts;
+  const used = completed.length + (data.active ? 1 : 0);
+  const left = Math.max(0, allowed - used);
+  const notOpen = quiz.opensAt !== null && now < new Date(quiz.opensAt).getTime();
+  const closed = quiz.dueDate !== null && now > new Date(quiz.dueDate).getTime();
+  const latest = useMemo(() => completed[0] ?? null, [completed]);
+
+  if (data.active && canSubmit) {
     return (
-      <section aria-label="Cuestionario en curso" className="grid gap-5">
-        {/* Barra de estado fija: progreso + reloj + navegador rápido */}
-        <div className="card grid gap-3.5 bg-white">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <span className="rounded-pill bg-navy px-2.5 py-1 text-xs font-extrabold text-white tabular-nums">
-                Pregunta {safeIdx + 1} de {questions.length}
-              </span>
-              <span className="text-xs font-semibold text-muted tabular-nums">
-                {answeredCount}/{questions.length} respondidas
-              </span>
-            </div>
-
-            {secondsLeft !== null && (
-              <div
-                aria-live="polite"
-                className={`inline-flex items-center gap-1.5 rounded-pill border px-3 py-1 text-xs font-black tabular-nums ${
-                  isLowTime
-                    ? "border-red-solid/40 bg-red-l text-red-solid"
-                    : "border-line-2 bg-cloud text-navy"
-                }`}
-              >
-                <Clock className="size-3.5" aria-hidden />
-                {formatCountdown(secondsLeft)}
-              </div>
-            )}
-          </div>
-
-          <div className="h-2 overflow-hidden rounded-full bg-line">
-            <div
-              className="h-full rounded-full bg-cobalt transition-all duration-300"
-              style={{ width: `${progressPct}%` }}
-            />
-          </div>
-
-          {/* Pastillas de navegación entre preguntas */}
-          <nav aria-label="Ir a la pregunta" className="flex flex-wrap gap-1.5">
-            {questions.map((q, idx) => {
-              const isCurrent = idx === safeIdx;
-              const isAnswered = (answers[q.id]?.length ?? 0) > 0;
-              return (
-                <button
-                  key={q.id}
-                  type="button"
-                  onClick={() => setCurrentIndex(idx)}
-                  aria-current={isCurrent ? "step" : undefined}
-                  aria-label={`Pregunta ${idx + 1}${isAnswered ? " (respondida)" : ""}`}
-                  className={`grid size-8 place-items-center rounded-control border text-xs font-extrabold tabular-nums transition-colors ${
-                    isCurrent
-                      ? "border-navy bg-navy text-white"
-                      : isAnswered
-                        ? "border-green-solid/45 bg-green-l text-green-solid hover:bg-green-l/80"
-                        : "border-line-2 bg-white text-muted hover:border-sky-solid hover:text-navy"
-                  }`}
-                >
-                  {idx + 1}
-                </button>
-              );
-            })}
-          </nav>
-        </div>
-
-        {/* Tarjeta protagonista de la pregunta */}
-        <article className="card grid gap-5 bg-white p-6">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <Chip tone={isMulti ? "purple" : "sky"}>
-              {isMulti
-                ? "Selección múltiple · marca todas las correctas"
-                : currentQ.questionType === "TRUE_FALSE"
-                  ? "Verdadero o Falso"
-                  : "Selección única"}
-            </Chip>
-            <span className="text-xs font-bold text-muted tabular-nums">
-              {currentQ.points} {currentQ.points === 1 ? "punto" : "puntos"}
-            </span>
-          </div>
-
-          <h2 className="text-lg leading-snug font-bold text-navy">{currentQ.prompt}</h2>
-
-          {currentQ.hasImage && (
-            <figure className="overflow-hidden rounded-card border border-line bg-bg-2/60 p-3">
-              <div className="relative flex justify-center rounded-control bg-white p-2">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={`/api/aula/archivos?tipo=quiz-imagen&id=${currentQ.id}`}
-                  alt={currentQ.imageAlt || `Imagen del ejercicio de la pregunta ${safeIdx + 1}`}
-                  className="max-h-72 w-auto max-w-full cursor-zoom-in rounded object-contain"
-                  onClick={() =>
-                    setZoomImage({
-                      src: `/api/aula/archivos?tipo=quiz-imagen&id=${currentQ.id}`,
-                      alt: currentQ.imageAlt || `Imagen del ejercicio — Pregunta ${safeIdx + 1}`,
-                    })
-                  }
-                />
-                <button
-                  type="button"
-                  onClick={() =>
-                    setZoomImage({
-                      src: `/api/aula/archivos?tipo=quiz-imagen&id=${currentQ.id}`,
-                      alt: currentQ.imageAlt || `Imagen del ejercicio — Pregunta ${safeIdx + 1}`,
-                    })
-                  }
-                  className="absolute right-3 bottom-3 inline-flex items-center gap-1 rounded-pill bg-navy/85 px-2.5 py-1 text-xs font-bold text-white shadow-sm hover:bg-navy"
-                >
-                  <Maximize2 className="size-3.5" aria-hidden /> Ampliar imagen
-                </button>
-              </div>
-              {currentQ.imageAlt && (
-                <figcaption className="mt-2 text-center text-xs font-medium text-muted">
-                  {currentQ.imageAlt}
-                </figcaption>
-              )}
-            </figure>
-          )}
-
-          <div className="grid gap-2.5" role="group" aria-label="Opciones de respuesta">
-            {currentQ.options.map((opt, optIdx) => {
-              const selected = selectedIds.includes(opt.id);
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  aria-pressed={selected}
-                  onClick={() => toggleOption(opt.id)}
-                  className={`flex w-full items-center gap-3.5 rounded-card border-2 px-4 py-3.5 text-left transition-all ${
-                    selected
-                      ? "border-cobalt bg-sky-l/40 shadow-xs"
-                      : "border-line bg-white hover:border-sky-solid/60 hover:bg-cloud/60"
-                  }`}
-                >
-                  <span
-                    className={`grid size-8 shrink-0 place-items-center rounded-control text-xs font-black transition-colors ${
-                      selected
-                        ? "bg-cobalt text-white"
-                        : "bg-cloud text-navy"
-                    }`}
-                  >
-                    {selected ? <Check className="size-4" aria-hidden /> : LETTERS[optIdx] ?? optIdx + 1}
-                  </span>
-                  <span className="flex-1 text-sm font-semibold text-navy">{opt.label}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          {submitState.message && (
-            <p
-              role={submitState.status === "error" ? "alert" : "status"}
-              className={`text-sm font-semibold ${
-                submitState.status === "error" ? "text-red-solid" : "text-green-solid"
-              }`}
-            >
-              {submitState.message}
-            </p>
-          )}
-
-          {/* Confirmación inline antes de finalizar */}
-          {confirmOpen ? (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-control border border-orange-solid/40 bg-orange-l/45 px-4 py-3">
-              <div className="flex items-start gap-2 text-xs text-navy">
-                <AlertTriangle className="mt-0.5 size-4 shrink-0 text-orange-solid" aria-hidden />
-                <p>
-                  {answeredCount < questions.length ? (
-                    <>
-                      Tienes <strong>{questions.length - answeredCount}</strong>{" "}
-                      {questions.length - answeredCount === 1
-                        ? "pregunta sin responder"
-                        : "preguntas sin responder"}
-                      . ¿Deseas finalizar y calificar ahora?
-                    </>
-                  ) : (
-                    <>Has respondido todas las preguntas. ¿Listo para enviar y ver tu nota al instante?</>
-                  )}
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setConfirmOpen(false)}
-                  className={pillButtonClass({ variant: "outline", size: "sm" })}
-                >
-                  Revisar
-                </button>
-                <button
-                  type="button"
-                  disabled={submitting}
-                  onClick={handleSubmitAttempt}
-                  className={pillButtonClass({ variant: "navy", size: "sm" })}
-                >
-                  <Send aria-hidden /> {submitting ? "Calificando…" : "Sí, enviar ahora"}
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
-              <button
-                type="button"
-                disabled={safeIdx === 0}
-                onClick={() => setCurrentIndex((i) => Math.max(0, i - 1))}
-                className={pillButtonClass({ variant: "outline", size: "sm" })}
-              >
-                <ArrowLeft aria-hidden /> Anterior
-              </button>
-
-              <div className="flex items-center gap-2">
-                {safeIdx < questions.length - 1 ? (
-                  <button
-                    type="button"
-                    onClick={() => setCurrentIndex((i) => Math.min(questions.length - 1, i + 1))}
-                    className={pillButtonClass({ variant: "navy", size: "sm" })}
-                  >
-                    Siguiente <ArrowRight aria-hidden />
-                  </button>
-                ) : null}
-
-                <button
-                  type="button"
-                  disabled={submitting}
-                  onClick={() => setConfirmOpen(true)}
-                  className={pillButtonClass({
-                    variant: safeIdx === questions.length - 1 ? "navy" : "outline",
-                    size: "sm",
-                  })}
-                >
-                  <Send aria-hidden /> Finalizar y calificar
-                </button>
-              </div>
-            </div>
-          )}
-        </article>
-
-        {/* Modal lightbox para ver la imagen del ejercicio en tamaño completo */}
-        {zoomImage && (
-          <div
-            className="fixed inset-0 z-60 grid place-items-center bg-navy/75 p-4 backdrop-blur-xs"
-            onClick={() => setZoomImage(null)}
-          >
-            <div
-              role="dialog"
-              aria-modal="true"
-              aria-label={zoomImage.alt}
-              onClick={(e) => e.stopPropagation()}
-              className="card max-h-[92dvh] max-w-4xl overflow-auto bg-white p-4 shadow-2xl"
-            >
-              <div className="mb-3 flex items-center justify-between gap-3">
-                <p className="text-xs font-bold text-navy">{zoomImage.alt}</p>
-                <button
-                  type="button"
-                  onClick={() => setZoomImage(null)}
-                  aria-label="Cerrar visor de imagen"
-                  className="grid size-8 place-items-center rounded-control text-muted hover:bg-cloud hover:text-navy"
-                >
-                  <X className="size-4" aria-hidden />
-                </button>
-              </div>
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={zoomImage.src}
-                alt={zoomImage.alt}
-                className="mx-auto max-h-[78dvh] w-auto max-w-full rounded object-contain"
-              />
-            </div>
-          </div>
-        )}
-      </section>
+      <ActiveAttempt
+        key={data.active.attempt.id}
+        courseAssignmentId={courseAssignmentId}
+        data={data}
+        attempt={data.active.attempt}
+        questions={data.active.questions}
+      />
     );
   }
 
-  /* -------------------------------------------------------------------------
-     MODO 2: PORTADA DE INICIO + RESULTADOS DE INTENTOS COMPLETADOS
-     ------------------------------------------------------------------------- */
-  const attemptsUsed = completedAttempts.length;
-  const remainingAttempts = Math.max(0, quiz.maxAttempts - attemptsUsed);
-  const bestAttempt = completedAttempts.reduce<StudentQuizAttemptSummary | null>((best, curr) => {
-    if (!best) return curr;
-    return (curr.finalScore ?? 0) > (best.finalScore ?? 0) ? curr : best;
-  }, null);
-  const latestAttempt = completedAttempts[0] ?? null;
+  const facts: Array<{ label: string; value: string }> = [
+    { label: "Preguntas", value: String(data.questionCount) },
+    {
+      label: "Tiempo",
+      value: minutes ? `${minutes} min${accommodation.extraTimePercent ? ` (+${accommodation.extraTimePercent}%)` : ""}` : "Sin límite",
+    },
+    { label: "Intentos", value: `${used}/${allowed}` },
+    {
+      label: quiz.syncToSiga ? "Nota en SIGA" : "Nota",
+      value: data.policyScore !== null ? data.policyScore.toFixed(1) : "—",
+    },
+  ];
 
   return (
     <div className="grid gap-6">
-      {/* Tarjeta de presentación / inicio */}
       <section aria-label="Resumen del cuestionario" className="card grid gap-5 bg-white">
-        <div className="grid divide-y divide-line rounded-control border border-line bg-bg-2/50 sm:grid-cols-4 sm:divide-x sm:divide-y-0">
-          <div className="px-4 py-3">
-            <p className="text-[0.68rem] font-bold tracking-wider text-muted uppercase">Preguntas</p>
-            <p className="mt-1 text-lg font-black text-navy tabular-nums">{questions.length}</p>
-          </div>
-          <div className="px-4 py-3">
-            <p className="text-[0.68rem] font-bold tracking-wider text-muted uppercase">Tiempo límite</p>
-            <p className="mt-1 text-lg font-black text-navy tabular-nums">
-              {quiz.timeLimitMinutes ? `${quiz.timeLimitMinutes} min` : "Sin límite"}
-            </p>
-          </div>
-          <div className="px-4 py-3">
-            <p className="text-[0.68rem] font-bold tracking-wider text-muted uppercase">Intentos</p>
-            <p className="mt-1 text-lg font-black text-navy tabular-nums">
-              {attemptsUsed}/{quiz.maxAttempts}
-            </p>
-          </div>
-          <div className="px-4 py-3">
-            <p className="text-[0.68rem] font-bold tracking-wider text-muted uppercase">Mejor nota</p>
-            <p className="mt-1 text-lg font-black text-navy tabular-nums">
-              {bestAttempt?.finalScore != null ? bestAttempt.finalScore.toFixed(1) : "—"}
-            </p>
-          </div>
-        </div>
+        <dl className="grid grid-cols-2 divide-line overflow-hidden rounded-control border border-line bg-bg-2/50 sm:grid-cols-4 sm:divide-x">
+          {facts.map((f) => (
+            <div key={f.label} className="px-4 py-3">
+              <dt className="text-[0.7rem] font-bold tracking-wider text-muted uppercase">{f.label}</dt>
+              <dd className="mt-1 text-lg font-black text-navy tabular-nums">{f.value}</dd>
+            </div>
+          ))}
+        </dl>
+
+        <ul className="flex flex-wrap gap-2 text-xs">
+          {quiz.opensAt && (
+            <li>
+              <Chip tone="blue">
+                <CalendarClock aria-hidden /> Abre {dateFormat.format(new Date(quiz.opensAt))}
+              </Chip>
+            </li>
+          )}
+          {quiz.dueDate && (
+            <li>
+              <Chip tone="orange">
+                <CalendarClock aria-hidden /> Cierra {dateFormat.format(new Date(quiz.dueDate))}
+              </Chip>
+            </li>
+          )}
+          {quiz.settings.examMode && (
+            <li>
+              <Chip tone="purple">
+                <ShieldCheck aria-hidden /> Modo examen
+              </Chip>
+            </li>
+          )}
+          {allowed > 1 && (
+            <li>
+              <Chip tone="sky">Cuenta: {GRADE_POLICY_LABELS[quiz.settings.gradePolicy].toLowerCase()}</Chip>
+            </li>
+          )}
+        </ul>
 
         {quiz.instructions && (
-          <div className="rounded-control border border-line bg-cloud/50 px-4 py-3 text-sm leading-relaxed text-ink-2">
-            <p className="whitespace-pre-line">{quiz.instructions}</p>
+          <div className="rounded-control border border-line bg-cloud/50 px-4 py-3 text-sm leading-relaxed whitespace-pre-line text-ink-2">
+            {quiz.instructions}
           </div>
         )}
 
         {isGuardian && (
-          <p className="text-xs text-muted">
-            Vista de seguimiento para acudientes. El estudiante presenta el cuestionario desde su cuenta y aquí podrás
-            revisar su calificación y retroalimentación inmediata.
+          <p className="text-sm text-muted">
+            Vista de acompañamiento: el estudiante presenta el cuestionario desde su cuenta y aquí ves su resultado.
           </p>
         )}
 
         {canSubmit && (
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2 text-xs text-muted">
+            <p className="flex items-center gap-2 text-xs text-muted">
               <Sparkles className="size-4 text-cobalt" aria-hidden />
-              <span>
-                Calificación instantánea en escala SIEE (1.0 a 5.0)
-                {quiz.syncToSiga ? " y sincronización directa con tu boletín SIGA." : "."}
-              </span>
-            </div>
-
-            {questions.length === 0 ? (
+              Tus respuestas se guardan solas mientras respondes.
+            </p>
+            {data.questionCount === 0 ? (
               <Chip tone="orange">El docente aún está cargando las preguntas</Chip>
-            ) : remainingAttempts > 0 ? (
+            ) : notOpen ? (
+              <Chip tone="blue">Todavía no está abierto</Chip>
+            ) : closed ? (
+              <Chip tone="red">Cerrado</Chip>
+            ) : left > 0 ? (
               <form action={startAction}>
                 <input type="hidden" name="courseAssignmentId" value={courseAssignmentId} />
                 <input type="hidden" name="activityId" value={quiz.id} />
-                <button type="submit" disabled={starting} className={pillButtonClass({ variant: "navy" })}>
-                  {attemptsUsed > 0 ? <RotateCcw aria-hidden /> : <Play aria-hidden />}
-                  {starting
-                    ? "Preparando…"
-                    : attemptsUsed > 0
-                      ? `Intentar nuevamente (${remainingAttempts} disp.)`
-                      : "Comenzar cuestionario"}
+                <button
+                  type="submit"
+                  disabled={starting}
+                  onClick={() => {
+                    if (quiz.settings.examMode && document.documentElement.requestFullscreen) {
+                      void document.documentElement.requestFullscreen().catch(() => {});
+                    }
+                  }}
+                  className={pillButtonClass({ variant: "navy" })}
+                >
+                  {used > 0 ? <RotateCcw aria-hidden /> : <Play aria-hidden />}
+                  {starting ? "Preparando…" : used > 0 ? `Intentar de nuevo (${left} disp.)` : "Comenzar"}
                 </button>
               </form>
             ) : (
@@ -694,29 +716,9 @@ export function QuizPlayer({
             )}
           </div>
         )}
-
-        {(startState.message || submitState.message) && (
-          <p
-            role={(startState.status === "error" || submitState.status === "error") ? "alert" : "status"}
-            className={`text-sm font-semibold ${
-              startState.status === "error" || submitState.status === "error"
-                ? "text-red-solid"
-                : "text-green-solid"
-            }`}
-          >
-            {submitState.message || startState.message}
-          </p>
-        )}
       </section>
 
-      {latestAttempt && (
-        <AttemptReviewCard
-          attempt={latestAttempt}
-          questions={questions}
-          syncToSiga={quiz.syncToSiga}
-          scale={scale}
-        />
-      )}
+      {latest && <AttemptResult data={data} attempt={latest} scale={scale} />}
     </div>
   );
 }

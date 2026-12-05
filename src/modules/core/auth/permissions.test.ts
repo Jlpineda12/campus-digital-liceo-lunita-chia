@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { can, permissionsFor, type Permission } from "./permissions";
+import { hasCampusAccess } from "./roles";
 
 /** Matriz de docs/secciones/05 §1: [permiso, COORDINATOR, ADMIN]. */
 const STAFF_MATRIX: Array<[Permission, boolean, boolean]> = [
@@ -23,6 +24,7 @@ const STAFF_MATRIX: Array<[Permission, boolean, boolean]> = [
   ["audit.read.all", false, true],
   ["migration.run", false, true],
   ["simat.export", false, true],
+  ["credentials.manage", false, true],
 ];
 
 describe("Matriz de permisos (sección 05)", () => {
@@ -41,10 +43,20 @@ describe("Matriz de permisos (sección 05)", () => {
     }
   });
 
-  it("el acudiente confirma el observador pero no puede entregar tareas del hijo", () => {
-    assert.equal(can("GUARDIAN", "observer.acknowledge"), true);
+  it("sin cuentas de acudiente: la familia usa la cuenta del estudiante", () => {
+    for (const permission of ["observer.acknowledge", "attendance.excuses.submit", "notifications.preferences"] as const) {
+      assert.equal(can("STUDENT", permission), true, permission);
+      assert.equal(can("GUARDIAN", permission), false, permission);
+    }
     assert.equal(can("GUARDIAN", "aula.submit"), false);
     assert.equal(can("STUDENT", "aula.submit"), true);
+    // La cuenta del estudiante no ve finanzas: se paga en el portal público.
+    assert.equal(can("STUDENT", "billing.view.family"), false);
+  });
+
+  it("solo estudiantes y personal inician sesión", () => {
+    assert.equal(hasCampusAccess("GUARDIAN"), false);
+    for (const role of ["STUDENT", "TEACHER", "COORDINATOR", "ADMIN"] as const) assert.equal(hasCampusAccess(role), true);
   });
 
   it("solo docentes califican y toman asistencia de sus cursos", () => {

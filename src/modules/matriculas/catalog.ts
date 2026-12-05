@@ -126,10 +126,11 @@ export function formatCop(amount: number): string {
 
 export function generateTrackingCode(targetYear = 2027): string {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  // Aleatoriedad criptográfica: el radicado + documento abren el expediente.
+  const bytes = new Uint8Array(6);
+  crypto.getRandomValues(bytes);
   let suffix = "";
-  for (let i = 0; i < 6; i++) {
-    suffix += chars[Math.floor(Math.random() * chars.length)]!;
-  }
+  for (const b of bytes) suffix += chars[b % chars.length]!;
   return `ADM-${targetYear}-${suffix}`;
 }
 
@@ -162,6 +163,7 @@ export const PAYMENT_CHANNEL_LABELS: Record<PaymentChannel, string> = {
   PSE: "PSE / Botón bancario",
   BANK_TRANSFER: "Transferencia bancaria",
   CASH_OFFICE: "Tesorería del colegio",
+  CARD: "Tarjeta (pasarela)",
 };
 
 export const BILLING_STATUS_META: Record<

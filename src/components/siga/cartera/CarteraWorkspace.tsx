@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useActionState, useEffect, useMemo, useState } from "react";
+import { FamilyPayPanel } from "@/components/pagos/FamilyPayPanel";
 import { Chip } from "@/components/ui/Chip";
 import { pillButtonClass } from "@/components/ui/PillButton";
 import { emitToast } from "@/components/ui/ToastViewport";
@@ -42,6 +43,8 @@ import {
   type CarteraActionState,
 } from "@/modules/siga/cartera/actions";
 import { BILLING_MONTH_COLUMNS } from "@/modules/siga/cartera/calculator";
+import type { FamilyChargeReport } from "@/modules/siga/cartera/collection-queries";
+import { chargeReference, type FamilyPaymentOptions } from "@/modules/siga/cartera/payment-methods";
 import type {
   AdminBillingAccountRow,
   BillingChargeView,
@@ -129,11 +132,20 @@ function PazYSalvoButton({
 export function FamilyCarteraView({
   statement,
   yearName,
+  paymentOptions,
+  reports,
+  today,
 }: {
   statement: FamilyBillingStatement;
   yearName: string;
+  paymentOptions: FamilyPaymentOptions;
+  reports: FamilyChargeReport[];
+  today: string;
 }) {
   const { summary, charges, pazYSalvo } = statement;
+  const [payingId, setPayingId] = useState<string | null>(null);
+  const nextDue = charges.find((c) => c.pendingCop > 0);
+  const reportsFor = (chargeId: string) => reports.filter((r) => r.chargeId === chargeId);
   const paidPct = summary.totalNetCop > 0 ? Math.round((summary.totalPaidCop / summary.totalNetCop) * 100) : 100;
   const byMonth = new Map(charges.map((c) => [c.billingMonth, c]));
 
@@ -224,11 +236,37 @@ export function FamilyCarteraView({
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-control bg-cloud/75 px-4 py-3 text-xs text-ink-2">
           <span className="inline-flex items-center gap-2 font-semibold text-navy">
             <CreditCard className="size-4 text-cobalt" aria-hidden />
-            Medios de pago: Nequi · Daviplata · Bre-B · PSE · Tesorería del colegio.
+            Paga con{" "}
+            {[
+              paymentOptions.pse && "PSE en línea",
+              paymentOptions.breB && "llave Bre-B",
+              paymentOptions.nequi && "Nequi",
+              paymentOptions.bank && "transferencia",
+            ]
+              .filter(Boolean)
+              .join(" · ") || "Tesorería del colegio"}
+            .
           </span>
           <span className="text-muted">Solo el responsable financiero autorizado puede ver esta información.</span>
         </div>
       </section>
+
+      {nextDue && payingId !== nextDue.id && (
+        <section className="card flex flex-wrap items-center justify-between gap-3 border-cobalt/25 bg-white">
+          <div>
+            <p className="text-xs font-bold text-muted uppercase">
+              {nextDue.status === "OVERDUE" ? "Cuota vencida" : "Próxima cuota"}
+            </p>
+            <p className="text-lg font-black text-navy">
+              {nextDue.concept} · <span className="tabular">{formatCop(nextDue.pendingCop)}</span>
+            </p>
+            <p className="text-xs text-muted tabular">Vence el {nextDue.dueDate}</p>
+          </div>
+          <button type="button" onClick={() => setPayingId(nextDue.id)} className={pillButtonClass({ variant: "navy" })}>
+            <Wallet className="size-4" aria-hidden /> Pagar ahora
+          </button>
+        </section>
+      )}
 
       {charges.length === 0 ? (
         <div className="card py-10 text-center text-sm text-muted">
@@ -273,12 +311,45 @@ export function FamilyCarteraView({
                     )}
                   </div>
 
-                  <div className="text-right tabular">
-                    <p className="text-sm font-black text-navy">
-                      {c.pendingCop > 0 ? formatCop(c.pendingCop) : "Saldado"}
-                    </p>
-                    <p className="text-[0.68rem] text-muted">{c.pendingCop > 0 ? "Saldo" : "Al día"}</p>
+                  <div className="flex items-center justify-end gap-3 text-right tabular">
+                    <div>
+                      <p className="text-sm font-black text-navy">
+                        {c.pendingCop > 0 ? formatCop(c.pendingCop) : "Saldado"}
+                      </p>
+                      <p className="text-[0.68rem] text-muted">
+                        {c.pendingCop > 0
+                          ? reportsFor(c.id).some((r) => r.status === "PENDING")
+                            ? "Pago en verificación"
+                            : "Saldo"
+                          : "Al día"}
+                      </p>
+                    </div>
+                    {c.pendingCop > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setPayingId(payingId === c.id ? null : c.id)}
+                        aria-expanded={payingId === c.id}
+                        className="rounded-control border border-cobalt/30 bg-white px-3 py-1.5 text-xs font-bold text-cobalt hover:bg-cloud"
+                      >
+                        {payingId === c.id ? "Cerrar" : "Pagar"}
+                      </button>
+                    )}
                   </div>
+                  {payingId === c.id && (
+                    <div className="sm:col-span-2">
+                      <FamilyPayPanel
+                        chargeId={c.id}
+                        concept={c.concept}
+                        pendingCop={c.pendingCop}
+                        dueDate={c.dueDate}
+                        reference={chargeReference(statement.enrollmentId, c.billingMonth)}
+                        options={paymentOptions}
+                        reports={reportsFor(c.id)}
+                        today={today}
+                        onClose={() => setPayingId(null)}
+                      />
+                    </div>
+                  )}
                 </li>
               );
             })}
@@ -1220,7 +1291,7 @@ export function AdminCarteraBoard({
               <caption className="sr-only">Matriz mensual de cartera escolar de Matrícula y Febrero a Noviembre</caption>
               <thead>
                 <tr className="border-b border-line bg-[#F6F8FC] text-[0.7rem] font-extrabold tracking-wider text-navy uppercase">
-                  <th scope="col" className="sticky left-0 z-20 min-w-56 border-r border-line bg-[#F6F8FC] px-4 py-3 text-left">
+                  <th scope="col" className="sticky left-0 z-20 w-40 min-w-40 max-w-40 border-r border-line bg-[#F6F8FC] px-3 py-3 text-left sm:w-auto sm:max-w-none sm:min-w-56 sm:px-4">
                     Estudiante ({filteredAccounts.length} de {scopeAccounts.length})
                   </th>
                   {BILLING_MONTH_COLUMNS.map((m) => {
@@ -1277,10 +1348,10 @@ export function AdminCarteraBoard({
                       <tr key={acc.enrollmentId} className="hover:bg-cloud/45">
                         <th
                           scope="row"
-                          className="sticky left-0 z-10 border-r border-line bg-white px-4 py-2.5 text-left font-normal"
+                          className="sticky left-0 z-10 w-40 max-w-40 border-r border-line bg-white px-3 py-2.5 text-left font-normal sm:w-auto sm:max-w-none sm:px-4"
                         >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="truncate font-bold text-navy">{acc.studentName}</span>
+                          <div className="flex flex-col items-start gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
+                            <span className="block max-w-full leading-snug font-bold text-navy sm:truncate">{acc.studentName}</span>
                             <button
                               type="button"
                               onClick={() => setGroupFilter(groupFilter === acc.groupName ? "ALL" : acc.groupName)}
@@ -1290,7 +1361,7 @@ export function AdminCarteraBoard({
                               {acc.groupName}
                             </button>
                           </div>
-                          <span className="block text-[0.68rem] text-muted tabular">
+                          <span className="block truncate text-[0.68rem] text-muted tabular">
                             {acc.gradeName} · Doc. {acc.documentNumber}
                           </span>
                         </th>

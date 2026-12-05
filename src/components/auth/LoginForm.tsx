@@ -14,13 +14,13 @@ import type { LoginRoleParam } from "@/modules/core/auth/roles";
  * Campus detecta el rol real al validar la cuenta.
  */
 const AUDIENCE_HINTS: Record<LoginRoleParam, { label: string; hint: string }> = {
-  estudiantes: { label: "Estudiante", hint: "Tu número de documento (TI o RC) o tu correo del colegio." },
+  estudiantes: { label: "Estudiante", hint: "El usuario de tu ficha (ej. maria.gomez), tu documento o tu correo del colegio." },
   padres: { label: "Familia", hint: "Tu cédula o el correo que registraste en la matrícula." },
-  docentes: { label: "Docente", hint: "Tu cédula o tu correo institucional." },
+  docentes: { label: "Docente", hint: "Tu usuario, tu cédula o tu correo institucional." },
   directivos: { label: "Directivo", hint: "Tu cédula o tu correo institucional." },
 };
 
-const GENERAL_HINT = "Tu número de documento o el correo registrado en el colegio.";
+const GENERAL_HINT = "Tu usuario (ej. maria.gomez), tu número de documento o el correo registrado en el colegio.";
 const INITIAL_STATE: LoginState = { status: "idle" };
 
 interface LoginFormProps {
@@ -43,7 +43,7 @@ export function LoginForm({ initialAudience, next, modulo }: LoginFormProps) {
 
       <div>
         <label htmlFor={ids.identifier} className="field-label">
-          Documento o correo
+          Usuario, documento o correo
         </label>
         <input
           id={ids.identifier}
@@ -53,7 +53,7 @@ export function LoginForm({ initialAudience, next, modulo }: LoginFormProps) {
           autoCapitalize="none"
           spellCheck={false}
           defaultValue={state.identifier}
-          placeholder="Ej. 1070000001"
+          placeholder="Ej. maria.gomez"
           aria-describedby={ids.hint}
           aria-invalid={state.fieldErrors?.identifier ? true : undefined}
           required

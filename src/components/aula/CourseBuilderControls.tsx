@@ -428,7 +428,7 @@ export function CourseBuilderControls({
       {panel === "quiz" && units.length > 0 && (
         <section aria-label="Crear cuestionario" className="card grid gap-4 border-cobalt/25 bg-white">
           <div className="flex items-center justify-between border-b border-line pb-2.5">
-            <h2 className="text-sm font-bold text-navy">Crear cuestionario interactivo autocalificable</h2>
+            <h2 className="text-sm font-bold text-navy">Crear cuestionario o examen</h2>
             <button
               type="button"
               onClick={() => setPanel("none")}
@@ -472,8 +472,8 @@ export function CourseBuilderControls({
                 </label>
                 <select id={`${id}-qatt`} name="maxAttempts" defaultValue="1" className="input min-h-10 text-sm font-semibold">
                   <option value="1">1 intento</option>
-                  <option value="2">2 intentos (mejor nota)</option>
-                  <option value="3">3 intentos (mejor nota)</option>
+                  <option value="2">2 intentos</option>
+                  <option value="3">3 intentos</option>
                 </select>
               </div>
             </div>

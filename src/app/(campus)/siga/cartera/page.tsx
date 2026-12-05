@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { AdminCarteraBoard, FamilyCarteraView } from "@/components/siga/cartera/CarteraWorkspace";
 import { TactileCard } from "@/components/ui/TactileCard";
-import { getCurrentAcademicContext } from "@/modules/core/academic-structure/queries";
+import { getCurrentAcademicContext, todayInBogota } from "@/modules/core/academic-structure/queries";
 import { requireSession } from "@/modules/core/auth/guards";
 import { can } from "@/modules/core/auth/permissions";
 import { stageForLevel } from "@/modules/core/dashboard/stage";
@@ -11,6 +11,8 @@ import {
   getAdminBillingOverview,
   getFamilyBillingStatement,
 } from "@/modules/siga/cartera/queries";
+import { getFamilyChargeReports } from "@/modules/siga/cartera/collection-queries";
+import { getFamilyPaymentOptions } from "@/modules/siga/cartera/payment-settings";
 
 export const metadata: Metadata = { title: "Cartera y pagos · SIGA Lunita" };
 /** Datos financieros sensibles: nunca se almacenan en caché estática. */
@@ -54,6 +56,11 @@ export default async function CarteraPage() {
       );
     }
 
+    const [paymentOptions, reports] = await Promise.all([
+      getFamilyPaymentOptions(),
+      getFamilyChargeReports(res.statement.charges.map((c) => c.id)),
+    ]);
+
     return (
       <div data-stage={stageForLevel(res.statement.levelCode)} className="grid gap-6">
         <header>
@@ -63,7 +70,13 @@ export default async function CarteraPage() {
             Estado de cuenta de Matrícula y Pensiones (Febrero a Noviembre), recibos y Paz y Salvo verificable.
           </p>
         </header>
-        <FamilyCarteraView statement={res.statement} yearName={context.year.name} />
+        <FamilyCarteraView
+          statement={res.statement}
+          yearName={context.year.name}
+          paymentOptions={paymentOptions}
+          reports={reports}
+          today={todayInBogota()}
+        />
       </div>
     );
   }

@@ -5,6 +5,7 @@ import { refresh } from "next/cache";
 import { db } from "@/db";
 import { academicYears, enrollments, groups, guardianLinks, users } from "@/db/schema";
 import { recordAudit } from "@/modules/core/audit/service";
+import { discardStoredTemporaryPassword } from "@/modules/core/credentials/service";
 import { requirePermission } from "@/modules/core/auth/guards";
 import { hashPassword } from "@/modules/core/auth/password";
 import { validateNewPassword } from "@/modules/core/auth/password-policy";
@@ -377,6 +378,8 @@ export async function adminResetPasswordAction(
 
   await db.transaction(async (tx) => {
     await tx.update(users).set({ passwordHash }).where(eq(users.id, target.id));
+    // La ficha de credencial guardada ya no corresponde a la contraseña vigente.
+    await discardStoredTemporaryPassword(tx, target.id);
     await recordAudit(
       {
         actorUserId: actor.id,

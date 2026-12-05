@@ -1,6 +1,6 @@
 "use client";
 
-import { CheckCircle2, Megaphone, Plus, Send, X } from "lucide-react";
+import { CheckCircle2, Mail, Megaphone, Plus, Send, X } from "lucide-react";
 import { useActionState, useId, useState } from "react";
 import { pillButtonClass } from "@/components/ui/PillButton";
 import { createCircularAction, type AgendaActionState } from "@/modules/siga/agenda/actions";
@@ -158,6 +158,34 @@ export function CircularComposer({ audience }: { audience: AudienceOptions }) {
             className="input min-h-32 resize-y py-2.5 text-sm leading-relaxed font-normal"
           />
         </div>
+
+        {audience.allowInstitutional ? (
+          <label
+            htmlFor={`${id}-important`}
+            className="flex cursor-pointer items-start gap-3 rounded-control border border-line-2 bg-bg-2/60 p-3"
+          >
+            <input
+              id={`${id}-important`}
+              name="important"
+              type="checkbox"
+              aria-describedby={`${id}-important-help`}
+              className="mt-0.5 size-4 shrink-0 accent-navy"
+            />
+            <span className="grid gap-0.5">
+              <span className="text-sm font-bold text-navy">Marcar como aviso importante</span>
+              <span id={`${id}-important-help`} className="text-xs text-muted">
+                Se envía por correo a todas las familias del alcance, incluso a quienes desactivaron las circulares.
+                Úselo solo para avisos urgentes.
+              </span>
+            </span>
+          </label>
+        ) : null}
+
+        <p className="flex items-start gap-2 text-xs text-muted">
+          <Mail className="mt-0.5 size-3.5 shrink-0 text-cobalt" aria-hidden />
+          Las familias reciben un aviso por correo con el asunto y un enlace al Campus; el mensaje completo se lee
+          tras iniciar sesión.
+        </p>
 
         {state.status === "error" && state.message && (
           <p role="alert" className="text-sm font-semibold text-red-solid">

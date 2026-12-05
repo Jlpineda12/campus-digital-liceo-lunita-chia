@@ -1,5 +1,7 @@
+import { sql } from "drizzle-orm";
 import {
   boolean,
+  check,
   index,
   integer,
   jsonb,
@@ -11,7 +13,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
-import { academicPeriods, courseAssignments, users } from "./core";
+import { academicPeriods, courseAssignments, grades, subjects, users } from "./core";
 import { createdAt, id, timestamptz } from "./_helpers";
 import { enrollments } from "./siga";
 
@@ -22,11 +24,34 @@ import { enrollments } from "./siga";
 
 export const RESOURCE_TYPES = ["PDF", "VIDEO", "LINK", "RICH_TEXT"] as const;
 export const ACTIVITY_TYPES = ["ASSIGNMENT", "QUIZ", "FORUM"] as const;
-export const QUESTION_TYPES = ["SINGLE_CHOICE", "MULTI_CHOICE", "TRUE_FALSE", "SHORT_TEXT"] as const;
+export const QUESTION_TYPES = [
+  "SINGLE_CHOICE",
+  "MULTI_CHOICE",
+  "TRUE_FALSE",
+  "SHORT_TEXT",
+  "MATCHING",
+  "ORDERING",
+  "FILL_BLANK",
+  "NUMERIC",
+  "ESSAY",
+] as const;
+export type QuestionType = (typeof QUESTION_TYPES)[number];
+/** Nivel de dificultad declarado por el docente (se contrasta con el análisis real de la pregunta). */
+export const QUESTION_DIFFICULTIES = ["BASICO", "MEDIO", "ALTO"] as const;
+export type QuestionDifficulty = (typeof QUESTION_DIFFICULTIES)[number];
+/** Cuándo ve el estudiante su revisión: al instante, solo la nota, o las respuestas tras el cierre. */
+export const QUIZ_REVIEW_MODES = ["IMMEDIATE", "SCORE_ONLY", "AFTER_CLOSE"] as const;
+export type QuizReviewMode = (typeof QUIZ_REVIEW_MODES)[number];
+/** Qué nota sube a SIGA cuando hay varios intentos. */
+export const QUIZ_GRADE_POLICIES = ["BEST", "LAST", "AVERAGE"] as const;
+export type QuizGradePolicy = (typeof QUIZ_GRADE_POLICIES)[number];
 
 export const resourceType = pgEnum("resource_type", RESOURCE_TYPES);
 export const activityType = pgEnum("activity_type", ACTIVITY_TYPES);
 export const questionType = pgEnum("question_type", QUESTION_TYPES);
+export const questionDifficulty = pgEnum("question_difficulty", QUESTION_DIFFICULTIES);
+export const quizReviewMode = pgEnum("quiz_review_mode", QUIZ_REVIEW_MODES);
+export const quizGradePolicy = pgEnum("quiz_grade_policy", QUIZ_GRADE_POLICIES);
 
 export const courseUnits = pgTable(
   "course_units",
@@ -154,8 +179,95 @@ export const quizQuestions = pgTable(
     correctAnswerJson: jsonb("correct_answer_json").notNull(),
     points: numeric("points", { precision: 4, scale: 1, mode: "number" }).notNull().default(1.0),
     displayOrder: smallint("display_order").notNull().default(0),
+    /** Retroalimentación que ve el estudiante al revisar su intento. */
+    feedbackText: text("feedback_text").notNull().default(""),
+    /** Competencia o aprendizaje evaluado (texto libre del docente, p. ej. DBA o estándar). */
+    competency: text("competency").notNull().default(""),
+    difficulty: questionDifficulty("difficulty").notNull().default("MEDIO"),
+    /** Origen en el banco de preguntas (copia: editar el banco no altera intentos pasados). */
+    bankItemId: uuid("bank_item_id").references(() => questionBankItems.id, { onDelete: "set null" }),
   },
   (t) => [index("quiz_questions_activity_idx").on(t.activityId, t.displayOrder)],
+);
+
+/**
+ * Banco de preguntas reutilizable por materia y grado (entre cursos y años).
+ * `isShared` = visible para todos los docentes de la materia; si no, solo para su autor.
+ */
+export const questionBankItems = pgTable(
+  "question_bank_items",
+  {
+    id: id(),
+    subjectId: uuid("subject_id")
+      .notNull()
+      .references(() => subjects.id, { onDelete: "cascade" }),
+    gradeId: uuid("grade_id")
+      .notNull()
+      .references(() => grades.id, { onDelete: "cascade" }),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    isShared: boolean("is_shared").notNull().default(true),
+    questionType: questionType("question_type").notNull(),
+    promptSanitized: text("prompt_sanitized").notNull(),
+    imageStorageKey: text("image_storage_key"),
+    imageAlt: text("image_alt").notNull().default(""),
+    optionsJson: jsonb("options_json").notNull(),
+    correctAnswerJson: jsonb("correct_answer_json").notNull(),
+    points: numeric("points", { precision: 4, scale: 1, mode: "number" }).notNull().default(1.0),
+    feedbackText: text("feedback_text").notNull().default(""),
+    competency: text("competency").notNull().default(""),
+    difficulty: questionDifficulty("difficulty").notNull().default("MEDIO"),
+    timesUsed: integer("times_used").notNull().default(0),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("question_bank_subject_grade_idx").on(t.subjectId, t.gradeId, t.createdAt),
+    index("question_bank_author_idx").on(t.createdBy),
+  ],
+);
+
+/** Configuración de evaluación de un cuestionario (1:1 con `activities` de tipo QUIZ). */
+export const quizSettings = pgTable(
+  "quiz_settings",
+  {
+    activityId: uuid("activity_id")
+      .primaryKey()
+      .references(() => activities.id, { onDelete: "cascade" }),
+    /** Apertura (si es nula, abre al publicar). El cierre es `activities.due_date`. */
+    opensAt: timestamptz("opens_at"),
+    shuffleQuestions: boolean("shuffle_questions").notNull().default(false),
+    shuffleOptions: boolean("shuffle_options").notNull().default(true),
+    /** Preguntas sorteadas por intento (nulo = todas). Permite versiones distintas por estudiante. */
+    drawCount: smallint("draw_count"),
+    reviewMode: quizReviewMode("review_mode").notNull().default("IMMEDIATE"),
+    /** Modo examen: pantalla completa y registro informativo de salidas de la pestaña. */
+    examMode: boolean("exam_mode").notNull().default(false),
+    allowReadAloud: boolean("allow_read_aloud").notNull().default(true),
+    gradePolicy: quizGradePolicy("grade_policy").notNull().default("BEST"),
+    updatedAt: timestamptz("updated_at").notNull().defaultNow(),
+  },
+  (t) => [check("quiz_settings_draw_count_ck", sql`${t.drawCount} is null or ${t.drawCount} between 1 and 200`)],
+);
+
+/**
+ * Ajustes razonables por estudiante (PIAR, Decreto 1421 de 2017). Solo guarda el ajuste,
+ * nunca diagnósticos (Ley 1581). La nota es de uso interno del personal.
+ */
+export const aulaAccommodations = pgTable(
+  "aula_accommodations",
+  {
+    enrollmentId: uuid("enrollment_id")
+      .primaryKey()
+      .references(() => enrollments.id, { onDelete: "cascade" }),
+    extraTimePercent: smallint("extra_time_percent").notNull().default(0),
+    extraAttempts: smallint("extra_attempts").notNull().default(0),
+    note: text("note").notNull().default(""),
+    updatedBy: uuid("updated_by").references(() => users.id, { onDelete: "set null" }),
+    updatedAt: timestamptz("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    check("aula_accommodations_extra_time_ck", sql`${t.extraTimePercent} between 0 and 200`),
+    check("aula_accommodations_extra_attempts_ck", sql`${t.extraAttempts} between 0 and 3`),
+  ],
 );
 
 export const quizAttempts = pgTable(
@@ -175,6 +287,23 @@ export const quizAttempts = pgTable(
     autoScore: numeric("auto_score", { precision: 2, scale: 1, mode: "number" }),
     manualScore: numeric("manual_score", { precision: 2, scale: 1, mode: "number" }),
     finalScore: numeric("final_score", { precision: 2, scale: 1, mode: "number" }),
+    /** Preguntas sorteadas y su orden para este intento (nulo en intentos antiguos = todas). */
+    questionOrderJson: jsonb("question_order_json"),
+    /** Orden de opciones por pregunta para este intento. */
+    optionOrderJson: jsonb("option_order_json"),
+    /** Hora límite calculada en servidor (incluye tiempo adicional PIAR). */
+    deadlineAt: timestamptz("deadline_at"),
+    lastSavedAt: timestamptz("last_saved_at"),
+    /** Veces que salió de la pestaña en modo examen (informativo, no penaliza). */
+    focusLossCount: smallint("focus_loss_count").notNull().default(0),
+    /** Tiene preguntas abiertas (ensayo) pendientes de calificar por el docente. */
+    needsReview: boolean("needs_review").notNull().default(false),
+    /** Puntos y comentario del docente por pregunta abierta: { [questionId]: { points, comment } }. */
+    manualGradesJson: jsonb("manual_grades_json"),
+    reviewedBy: uuid("reviewed_by").references(() => users.id, { onDelete: "set null" }),
+    reviewedAt: timestamptz("reviewed_at"),
+    /** SUBMITTED (lo envió el estudiante) o TIME_UP (cerrado por tiempo con lo autoguardado). */
+    closedReason: text("closed_reason"),
   },
   (t) => [
     uniqueIndex("quiz_attempts_activity_enrollment_num_uq").on(

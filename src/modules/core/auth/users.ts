@@ -1,17 +1,26 @@
 import "server-only";
 import { eq } from "drizzle-orm";
+import { looksLikeUsername } from "@/modules/core/credentials/username";
 import { db } from "@/db";
 import { users } from "@/db/schema";
 
-/** Busca la cuenta por correo (si contiene "@") o por número de documento. */
+/**
+ * Busca la cuenta por correo (si contiene "@"), por usuario (`nombre.apellido`)
+ * o por número de documento. Recibe la llave de `loginKey()`.
+ */
 export async function findUserForLogin(normalizedIdentifier: string) {
-  const column = normalizedIdentifier.includes("@") ? users.email : users.documentNumber;
+  const column = normalizedIdentifier.includes("@")
+    ? users.email
+    : looksLikeUsername(normalizedIdentifier)
+      ? users.username
+      : users.documentNumber;
   const [user] = await db
     .select({
       id: users.id,
       passwordHash: users.passwordHash,
       isActive: users.isActive,
       role: users.role,
+      mustChangePassword: users.mustChangePassword,
     })
     .from(users)
     .where(eq(column, normalizedIdentifier))

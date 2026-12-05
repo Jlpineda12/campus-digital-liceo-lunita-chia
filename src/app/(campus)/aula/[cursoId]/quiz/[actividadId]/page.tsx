@@ -7,7 +7,7 @@ import { QuizPlayer } from "@/components/aula/QuizPlayer";
 import { Chip } from "@/components/ui/Chip";
 import { StheamiBadge } from "@/components/ui/StheamiBadge";
 import { resolveCourseAccess } from "@/modules/aula/access";
-import { getQuizWorkspace } from "@/modules/aula/quizzes/queries";
+import { getQuestionBank, getQuizWorkspace } from "@/modules/aula/quizzes/queries";
 import { requireSession } from "@/modules/core/auth/guards";
 import { stageForLevel } from "@/modules/core/dashboard/stage";
 import { getScaleForYear } from "@/modules/siga/siee-grades/queries";
@@ -34,13 +34,14 @@ export default async function QuizWorkspacePage({ params }: { params: Params }) 
   if (!access) notFound();
 
   const [workspace, scale] = await Promise.all([
-    getQuizWorkspace(access, actividadId),
+    getQuizWorkspace(actor, access, actividadId),
     getScaleForYear(access.course.academicYearId),
   ]);
   if (!workspace) notFound();
 
-  const isFamily = actor.role === "STUDENT" || actor.role === "GUARDIAN";
+  const isFamily = workspace.mode === "student";
   const stage = isFamily ? stageForLevel(workspace.levelCode) : undefined;
+  const bank = workspace.mode === "teacher" && access.canManage ? await getQuestionBank(cursoId, actor.id) : [];
 
   return (
     <div data-stage={stage} className="mx-auto grid max-w-4xl gap-6">
@@ -82,21 +83,16 @@ export default async function QuizWorkspacePage({ params }: { params: Params }) 
         </div>
       </header>
 
-      {isFamily ? (
+      {workspace.mode === "student" ? (
         <QuizPlayer
           courseAssignmentId={cursoId}
-          workspace={workspace}
+          data={workspace}
           canSubmit={access.canSubmit}
           isGuardian={actor.role === "GUARDIAN"}
           scale={scale}
         />
       ) : (
-        <QuizBuilderPanel
-          courseAssignmentId={cursoId}
-          workspace={workspace}
-          canManage={access.canManage}
-          scale={scale}
-        />
+        <QuizBuilderPanel courseAssignmentId={cursoId} data={workspace} canManage={access.canManage} bank={bank} />
       )}
     </div>
   );

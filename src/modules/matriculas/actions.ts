@@ -7,6 +7,7 @@ import { db } from "@/db";
 import {
   academicYears,
   admissionApplications,
+  courseAssignments,
   enrollmentDocuments,
   enrollments,
   grades,
@@ -17,18 +18,22 @@ import {
 } from "@/db/schema";
 import { DOCUMENT_TYPES } from "@/modules/core/academic-structure/constants";
 import { PAYMENT_CHANNELS } from "@/db/schema/matriculas";
-import { recordAudit } from "@/modules/core/audit/service";
+import { checkThrottle, recordAudit } from "@/modules/core/audit/service";
+import { PAYMENT_POLICY } from "@/modules/core/security/throttle";
 import { requirePermission, requireSession } from "@/modules/core/auth/guards";
-import { hashPassword } from "@/modules/core/auth/password";
 import { can } from "@/modules/core/auth/permissions";
 import { formText } from "@/modules/core/auth/schemas";
 import { getRequestMeta, getSession } from "@/modules/core/auth/session";
 import {
-  generateInstitutionalEmail,
-  generateInstitutionalPassword,
-} from "@/modules/core/users/bulk";
+  allocateUsername,
+  queueAccountForApproval,
+  unusablePasswordHash,
+} from "@/modules/core/credentials/service";
+import { generateInstitutionalEmail } from "@/modules/core/users/bulk";
 import { normalizeDocumentNumber } from "@/modules/core/users/schemas";
 import { todayInBogota } from "@/modules/core/academic-structure/queries";
+import { createAdmissionCharges, recordVerifiedEnrollmentPayment } from "./billing-link";
+import { hasPendingOnlinePayment } from "@/modules/siga/cartera/online-payments";
 import {
   earlyBirdAtSubmission,
   earlyBirdOnPayment,
@@ -37,6 +42,14 @@ import {
   type SiblingClaimStatus,
 } from "./discount-policy";
 import { findLinkedActiveSibling, verifySiblingClaim, type SiblingCheck } from "./siblings";
+import {
+  guardPublicLookup,
+  guardPublicUpload,
+  PUBLIC_LOOKUP_BLOCKED_MESSAGE,
+  PUBLIC_UPLOAD_BLOCKED_MESSAGE,
+  recordFailedPublicLookup,
+  recordPublicUpload,
+} from "./public-guard";
 import { sanitizeAulaText } from "@/modules/aula/sanitize";
 import {
   ADMISSION_DOC_KEYS,
@@ -44,6 +57,7 @@ import {
   ENROLLMENT_TYPES,
   generateTrackingCode,
 } from "./catalog";
+import { readSimatFields } from "./simat-schema";
 import { savePrivateAdmissionFile } from "./storage";
 
 export interface AdmissionActionState {
@@ -53,7 +67,20 @@ export interface AdmissionActionState {
   guardianDocNumber?: string;
   /** Resultado de la verificación de descuentos al radicar. */
   benefits?: { earlyBird: EarlyBirdStatus; sibling: SiblingClaimStatus };
-  issuedCredentials?: Array<{ role: string; fullName: string; email: string; documentNumber: string; password: string }>;
+  issuedCredentials?: Array<{
+    role: string;
+    fullName: string;
+    email: string;
+    documentNumber: string;
+    /** Usuario de acceso (`nombre.apellido`). */
+    username?: string;
+    /** `null`: sin contraseña aún (por aprobar) o la cuenta ya existía y conserva la suya. */
+    password: string | null;
+    /** Cuenta creada automáticamente que espera la aprobación de Secretaría en Credenciales. */
+    awaitingApproval?: boolean;
+  }>;
+  /** Estudiante creado o vinculado al formalizar (para abrir su ficha de credenciales). */
+  studentUserId?: string;
 }
 
 const createAdmissionSchema = z.object({
@@ -114,6 +141,11 @@ export async function createAdmissionApplicationAction(
     return { status: "error", message: parsed.error.issues[0]?.message ?? "Revisa los datos del formulario." };
   }
   const input = parsed.data;
+  // Variables de caracterización SIMAT (opcionales al radicar; Secretaría completa lo que falte).
+  const simat = readSimatFields(formData);
+  if (!simat.success) {
+    return { status: "error", message: simat.error.issues[0]?.message ?? "Revisa los datos para el SIMAT." };
+  }
 
   const [gradeRow] = await db
     .select({ id: grades.id, levelCode: levels.code })
@@ -182,6 +214,7 @@ export async function createAdmissionApplicationAction(
         studentEps: sanitizeAulaText(input.studentEps),
         studentBloodType: sanitizeAulaText(input.studentBloodType).toUpperCase().slice(0, 6),
         previousSchool: sanitizeAulaText(input.previousSchool),
+        ...simat.data,
         guardianFirstName: sanitizeAulaText(input.guardianFirstName),
         guardianLastName: sanitizeAulaText(input.guardianLastName),
         guardianDocType: input.guardianDocType,
@@ -255,6 +288,11 @@ export async function uploadAdmissionDocumentAction(
     return { status: "error", message: "Selecciona un archivo PDF o imagen (máx. 5 MB)." };
   }
 
+  const { ip } = await getRequestMeta();
+  if (!(await guardPublicLookup(trackingCode, ip))) {
+    return { status: "error", message: PUBLIC_LOOKUP_BLOCKED_MESSAGE };
+  }
+
   const [app] = await db
     .select({ id: admissionApplications.id, status: admissionApplications.status })
     .from(admissionApplications)
@@ -265,13 +303,20 @@ export async function uploadAdmissionDocumentAction(
       ),
     )
     .limit(1);
-  if (!app) return { status: "error", message: "No encontramos una solicitud con esos datos." };
+  if (!app) {
+    await recordFailedPublicLookup(trackingCode, ip, "documento");
+    return { status: "error", message: "No encontramos una solicitud con esos datos." };
+  }
   if (app.status === "ENROLLED" || app.status === "REJECTED") {
     return { status: "error", message: "Esta solicitud ya fue cerrada y no admite nuevos archivos." };
+  }
+  if (!(await guardPublicUpload(app.id, ip))) {
+    return { status: "error", message: PUBLIC_UPLOAD_BLOCKED_MESSAGE };
   }
 
   const stored = await savePrivateAdmissionFile(rawFile);
   if (!stored.ok) return { status: "error", message: stored.message };
+  await recordPublicUpload(app.id, ip, { kind: "doc", docKey, sizeBytes: stored.sizeBytes });
 
   const now = new Date();
   await db.transaction(async (tx) => {
@@ -328,6 +373,24 @@ export async function uploadAdmissionPaymentAction(
   if (!trackingCode || guardianDocNumber.length < 5 || paymentReference.length < 3) {
     return { status: "error", message: "Indica la referencia o número de comprobante de pago." };
   }
+  if (parsedChannel.data === "PSE" || parsedChannel.data === "CARD") {
+    return { status: "error", message: "Los pagos por PSE se confirman solos: no necesitas reportarlos." };
+  }
+
+  const { ip: reportIp } = await getRequestMeta();
+  const throttle = await checkThrottle({
+    action: "PAYMENT_REPORT_SUBMITTED",
+    entityType: "admission_payment",
+    entityId: trackingCode,
+    ip: reportIp,
+    policy: PAYMENT_POLICY,
+  });
+  if (throttle.blocked) {
+    return { status: "error", message: "Demasiados intentos seguidos. Intenta de nuevo más tarde." };
+  }
+  if (!(await guardPublicLookup(trackingCode, reportIp))) {
+    return { status: "error", message: PUBLIC_LOOKUP_BLOCKED_MESSAGE };
+  }
 
   const [app] = await db
     .select({
@@ -335,6 +398,7 @@ export async function uploadAdmissionPaymentAction(
       status: admissionApplications.status,
       paymentReceiptKey: admissionApplications.paymentReceiptKey,
       paymentReportedAt: admissionApplications.paymentReportedAt,
+      paymentVerifiedAt: admissionApplications.paymentVerifiedAt,
       earlyBirdStatus: admissionApplications.earlyBirdStatus,
       siblingClaimStatus: admissionApplications.siblingClaimStatus,
       levelCode: levels.code,
@@ -349,17 +413,31 @@ export async function uploadAdmissionPaymentAction(
       ),
     )
     .limit(1);
-  if (!app) return { status: "error", message: "Expediente no encontrado." };
-  if (app.status === "ENROLLED") {
-    return { status: "error", message: "Esta matrícula ya fue formalizada." };
+  if (!app) {
+    await recordFailedPublicLookup(trackingCode, reportIp, "pago-matricula");
+    return { status: "error", message: "Expediente no encontrado." };
+  }
+  if (app.paymentVerifiedAt) {
+    return { status: "error", message: "Tu pago ya fue verificado por Secretaría. No necesitas volver a enviarlo." };
+  }
+  // Evita el doble pago: si hay un PSE en curso (últimas 2 h), primero debe resolverse.
+  if (await hasPendingOnlinePayment({ kind: "admission", applicationId: app.id })) {
+    return {
+      status: "error",
+      message: "Tienes un pago por PSE en proceso. Espera la confirmación del banco antes de reportar otro pago.",
+    };
   }
 
   let receiptKey = app.paymentReceiptKey;
   const rawFile = formData.get("receipt");
   if (rawFile instanceof File && rawFile.size > 0) {
+    if (!(await guardPublicUpload(app.id, reportIp))) {
+      return { status: "error", message: PUBLIC_UPLOAD_BLOCKED_MESSAGE };
+    }
     const stored = await savePrivateAdmissionFile(rawFile);
     if (!stored.ok) return { status: "error", message: stored.message };
     receiptKey = stored.storageKey;
+    await recordPublicUpload(app.id, reportIp, { kind: "pago", sizeBytes: stored.sizeBytes });
   }
 
   // La PRIMERA fecha de reporte define el pronto pago (reenviar el soporte no la cambia).
@@ -374,14 +452,24 @@ export async function uploadAdmissionPaymentAction(
       paymentReference,
       paymentReceiptKey: receiptKey,
       paymentReportedAt: reportedAt,
+      paymentReviewNote: "",
       earlyBirdStatus: earlyBird,
       ...discounts,
       estimatedEnrollmentCop: fees.enrollmentFinal,
       estimatedMonthlyCop: fees.monthlyFinal,
-      status: "PAYMENT_REVIEW",
+      // Una matrícula ya formalizada puede reportar su pago después (queda por verificar).
+      status: app.status === "ENROLLED" ? "ENROLLED" : "PAYMENT_REVIEW",
       updatedAt: new Date(),
     })
     .where(eq(admissionApplications.id, app.id));
+  await recordAudit({
+    actorUserId: null,
+    action: "PAYMENT_REPORT_SUBMITTED",
+    entityType: "admission_payment",
+    entityId: trackingCode,
+    after: { applicationId: app.id, channel: parsedChannel.data, referenceCode: paymentReference },
+    ipAddress: reportIp,
+  });
 
   refresh();
   return {
@@ -537,12 +625,20 @@ export async function formalizeAdmissionAction(
       id: groups.id,
       name: groups.name,
       academicYearId: groups.academicYearId,
+      gradeId: groups.gradeId,
       capacity: groups.capacity,
     })
     .from(groups)
     .where(eq(groups.id, groupId))
     .limit(1);
   if (!targetGroup) return { status: "error", message: "Grupo destino no encontrado." };
+  // El estudiante queda en un grupo del grado al que aplicó (Prejardín … Undécimo).
+  if (targetGroup.gradeId !== app.targetGradeId) {
+    return {
+      status: "error",
+      message: `El grupo ${targetGroup.name} no corresponde al grado de la solicitud. Elige un grupo de ese grado.`,
+    };
+  }
 
   const [enrolledCountRow] = await db
     .select({ total: count() })
@@ -566,16 +662,44 @@ export async function formalizeAdmissionAction(
   const now = new Date();
 
   const [activeYear] = await db
-    .select({ id: academicYears.id })
+    .select({ id: academicYears.id, year: academicYears.year })
     .from(academicYears)
     .where(eq(academicYears.id, targetGroup.academicYearId))
     .limit(1);
   if (!activeYear) return { status: "error", message: "Año lectivo no encontrado." };
+  // Una solicitud 2027 solo se formaliza en un grupo 2027 (nunca mueve la matrícula del año en curso).
+  if (activeYear.year !== app.targetYear) {
+    return {
+      status: "error",
+      message: `El grupo ${targetGroup.name} es del año ${activeYear.year}. Crea los grupos ${app.targetYear} en Estructura académica y formaliza allí.`,
+    };
+  }
 
+  // Hashes calculados fuera de la transacción. La cuenta del estudiante nace sin
+  // contraseña utilizable: Secretaría da el acceso al aprobarla en Credenciales.
+  // El acudiente queda como contacto de la familia SIN acceso al Campus (la familia
+  // entra con la cuenta del estudiante y paga en el portal público).
+  const [studentLockedHash, guardianLockedHash] = await Promise.all([
+    unusablePasswordHash(),
+    unusablePasswordHash(),
+  ]);
+
+  let chargesCreated = 0;
+  let feeReceipt = null as string | null;
+  let studentUserId = "";
   await db.transaction(async (tx) => {
     // 1. Estudiante: reutiliza por documento o crea cuenta nueva con contraseña institucional
+    // Cuenta automática: usuario `nombre.apellido`, grupo y cursos, «por aprobar» en Credenciales.
     let [student] = await tx
-      .select({ id: users.id })
+      .select({
+        id: users.id,
+        firstName: users.firstName,
+        lastName: users.lastName,
+        documentNumber: users.documentNumber,
+        email: users.email,
+        username: users.username,
+        lastLoginAt: users.lastLoginAt,
+      })
       .from(users)
       .where(eq(users.documentNumber, app.studentDocNumber))
       .limit(1);
@@ -587,35 +711,68 @@ export async function formalizeAdmissionAction(
         app.studentDocNumber,
         existingEmails,
       );
-      const rawPassword = generateInstitutionalPassword(
-        app.studentFirstName,
-        app.studentLastName,
-        app.studentDocNumber,
-      );
+      const username = await allocateUsername(tx, app.studentFirstName, app.studentLastName);
       const [createdStudent] = await tx
         .insert(users)
         .values({
           documentType: app.studentDocType,
           documentNumber: app.studentDocNumber,
           email: studentEmail,
-          passwordHash: await hashPassword(rawPassword),
+          username,
+          passwordHash: studentLockedHash,
+          mustChangePassword: true,
           firstName: app.studentFirstName,
           lastName: app.studentLastName,
           role: "STUDENT",
           isActive: true,
         })
-        .returning({ id: users.id });
+        .returning({
+          id: users.id,
+          firstName: users.firstName,
+          lastName: users.lastName,
+          documentNumber: users.documentNumber,
+          email: users.email,
+          username: users.username,
+          lastLoginAt: users.lastLoginAt,
+        });
       student = createdStudent!;
+      await queueAccountForApproval(tx, { userId: student.id, actorUserId: actor.id });
       issuedCredentials.push({
         role: "Estudiante",
         fullName: `${app.studentFirstName} ${app.studentLastName}`,
         email: studentEmail,
         documentNumber: app.studentDocNumber,
-        password: rawPassword,
+        username,
+        password: null,
+        awaitingApproval: true,
+      });
+    } else if (!student.username) {
+      // Renovación de un estudiante sin usuario: se le asigna. Si nunca ha ingresado,
+      // también queda por aprobar (sin contraseña utilizable hasta que Secretaría dé el acceso).
+      const username = await allocateUsername(tx, student.firstName, student.lastName);
+      const neverLoggedIn = student.lastLoginAt === null;
+      await tx
+        .update(users)
+        .set(
+          neverLoggedIn
+            ? { username, passwordHash: studentLockedHash, mustChangePassword: true }
+            : { username },
+        )
+        .where(eq(users.id, student.id));
+      if (neverLoggedIn) await queueAccountForApproval(tx, { userId: student.id, actorUserId: actor.id });
+      issuedCredentials.push({
+        role: "Estudiante",
+        fullName: `${student.firstName} ${student.lastName}`,
+        email: student.email ?? "",
+        documentNumber: student.documentNumber,
+        username,
+        password: null,
+        awaitingApproval: neverLoggedIn,
       });
     }
+    studentUserId = student.id;
 
-    // 2. Acudiente: reutiliza por documento o crea cuenta nueva
+    // 2. Acudiente: reutiliza por documento o crea el contacto (sin usuario ni contraseña)
     let [guardian] = await tx
       .select({ id: users.id })
       .from(users)
@@ -632,18 +789,13 @@ export async function formalizeAdmissionAction(
           )
         : app.guardianEmail.toLowerCase();
       existingEmails.add(guardianEmail);
-      const rawPassword = generateInstitutionalPassword(
-        app.guardianFirstName,
-        app.guardianLastName,
-        app.guardianDocNumber,
-      );
       const [createdGuardian] = await tx
         .insert(users)
         .values({
           documentType: app.guardianDocType,
           documentNumber: app.guardianDocNumber,
           email: guardianEmail,
-          passwordHash: await hashPassword(rawPassword),
+          passwordHash: guardianLockedHash,
           firstName: app.guardianFirstName,
           lastName: app.guardianLastName,
           role: "GUARDIAN",
@@ -652,13 +804,6 @@ export async function formalizeAdmissionAction(
         })
         .returning({ id: users.id });
       guardian = createdGuardian!;
-      issuedCredentials.push({
-        role: "Acudiente",
-        fullName: `${app.guardianFirstName} ${app.guardianLastName}`,
-        email: guardianEmail,
-        documentNumber: app.guardianDocNumber,
-        password: rawPassword,
-      });
     }
 
     // 3. Vínculo familiar
@@ -705,10 +850,27 @@ export async function formalizeAdmissionAction(
         formalizedEnrollmentId: enrollment!.id,
         formalizedBy: actor.id,
         formalizedAt: now,
-        paymentVerifiedAt: app.paymentVerifiedAt ?? now,
         updatedAt: now,
       })
       .where(eq(admissionApplications.id, app.id));
+
+    // 6. Cartera del año: matrícula + 10 pensiones con los descuentos aprobados.
+    chargesCreated = await createAdmissionCharges(tx, {
+      enrollmentId: enrollment!.id,
+      groupId: targetGroup.id,
+      hasEarlyBirdDiscount: app.hasEarlyBirdDiscount,
+      hasSiblingDiscount: app.hasSiblingDiscount,
+    });
+    if (app.paymentVerifiedAt && app.paymentChannel && app.paymentReference) {
+      feeReceipt = await recordVerifiedEnrollmentPayment(tx, {
+        enrollmentId: enrollment!.id,
+        amountCop: app.paymentAmountCop ?? app.estimatedEnrollmentCop,
+        channel: app.paymentChannel,
+        referenceCode: app.paymentReference,
+        recordedBy: app.paymentVerifiedBy ?? actor.id,
+        paidAt: app.paymentReportedAt ?? now,
+      });
+    }
 
     await recordAudit(
       {
@@ -721,6 +883,9 @@ export async function formalizeAdmissionAction(
           groupId: targetGroup.id,
           enrollmentId: enrollment!.id,
           newAccountsCreated: issuedCredentials.length,
+          credentialsIssued: issuedCredentials.map((c) => ({ role: c.role, username: c.username ?? null })),
+          chargesCreated,
+          feeReceipt,
         },
         ipAddress: ip,
       },
@@ -728,11 +893,27 @@ export async function formalizeAdmissionAction(
     );
   });
 
+  // El Aula Virtual se organiza por grupo: matricularlo en el grupo lo inscribe en sus cursos.
+  const [courseRow] = await db
+    .select({ total: count() })
+    .from(courseAssignments)
+    .where(eq(courseAssignments.groupId, targetGroup.id));
+  const courseCount = courseRow?.total ?? 0;
+
   refresh();
   return {
     status: "success",
+    studentUserId,
     message: `¡Matrícula formalizada en el grupo ${targetGroup.name}!${
-      issuedCredentials.length > 0 ? " Se generaron las credenciales de acceso abajo." : ""
+      courseCount > 0 ? ` Queda inscrito(a) en ${courseCount} cursos del Aula Virtual.` : ""
+    }${
+      chargesCreated > 0 ? ` Se crearon ${chargesCreated} cobros en cartera.` : ""
+    }${feeReceipt ? ` Matrícula pagada · Recibo ${feeReceipt}.` : app.paymentVerifiedAt ? "" : " El pago de matrícula sigue pendiente."}${
+      issuedCredentials.some((c) => c.awaitingApproval)
+        ? " La cuenta del estudiante quedó creada y pendiente de aprobación en Credenciales."
+        : issuedCredentials.length > 0
+          ? " Las credenciales están abajo."
+          : ""
     }`,
     issuedCredentials,
   };

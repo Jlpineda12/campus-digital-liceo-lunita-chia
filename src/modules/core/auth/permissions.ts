@@ -38,11 +38,17 @@ export const PERMISSIONS = {
   "users.read": STAFF,
   "users.manage": ADMIN,
   "sessions.revoke": ADMIN,
+  // Credenciales de inicio de año (usuario + contraseña temporal, fichas y exportación)
+  "credentials.manage": ADMIN,
 
   // Cartera, migración y SIMAT
   "billing.manage": ADMIN,
   "migration.run": ADMIN,
   "simat.export": ADMIN,
+
+  // Avisos por correo a acudientes: bitácora de envíos y avisos importantes obligatorios
+  "notifications.log": STAFF,
+  "notifications.announce": STAFF,
 
   // Docentes (alcance: sus course_assignments / su dirección de grupo)
   "grades.edit.ownCourses": ["TEACHER"],
@@ -51,9 +57,11 @@ export const PERMISSIONS = {
   "aula.manage.ownCourses": ["TEACHER"],
 
   // Familias y estudiantes (alcance: hijos vinculados / sí mismo)
-  "attendance.excuses.submit": ["GUARDIAN"],
-  "observer.acknowledge": ["GUARDIAN"],
+  // Sin cuentas de acudiente: la familia lo hace desde la cuenta del estudiante.
+  "attendance.excuses.submit": ["STUDENT"],
+  "observer.acknowledge": ["STUDENT"],
   "billing.view.family": ["GUARDIAN"],
+  "notifications.preferences": ["STUDENT"],
   "observer.statement": ["STUDENT"],
   "aula.submit": ["STUDENT"],
 } as const satisfies Record<string, readonly Role[]>;

@@ -93,6 +93,13 @@ export default async function LoginPage({ searchParams }: { searchParams: Search
                 Tu contraseña se actualizó y cerramos tus sesiones anteriores. Ingresa con la nueva.
               </p>
             )}
+            {(single(params.verificacion) === "vencida" || single(params.verificacion) === "intentos") && (
+              <p role="alert" className="mb-4 rounded-control border border-orange bg-orange-l px-4 py-3 text-sm font-bold text-navy">
+                {single(params.verificacion) === "intentos"
+                  ? "Demasiados códigos incorrectos. Por seguridad, ingresa de nuevo tu contraseña."
+                  : "La verificación en dos pasos venció (5 minutos). Ingresa de nuevo."}
+              </p>
+            )}
             {single(params.error) === "demo" && (
               <p role="alert" className="mb-4 rounded-control border border-orange bg-orange-l px-4 py-3 text-sm font-bold text-navy">
                 La cuenta de demostración no está disponible.

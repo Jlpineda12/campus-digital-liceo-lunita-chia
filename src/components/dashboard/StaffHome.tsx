@@ -3,6 +3,7 @@ import {
   FilePenLine,
   Layers,
   MessageSquareWarning,
+  Receipt,
   ScrollText,
   UserCheck,
 } from "lucide-react";
@@ -50,6 +51,17 @@ export async function StaffHome({
       title: `${enrollment} ${enrollment === 1 ? "solicitud de matrícula" : "solicitudes de matrícula"} por revisar`,
       detail: "Documentos, aval académico y descuentos",
       href: "/admin/matriculas",
+      tone: "urgent",
+    });
+  }
+  const paymentsToVerify = navBadges.admissionPayments ?? 0;
+  if (paymentsToVerify > 0) {
+    actions.unshift({
+      id: "payments",
+      icon: Receipt,
+      title: `${paymentsToVerify} ${paymentsToVerify === 1 ? "pago" : "pagos"} por verificar`,
+      detail: "Matrículas y pensiones reportadas por las familias",
+      href: "/admin/matriculas/pagos",
       tone: "urgent",
     });
   }

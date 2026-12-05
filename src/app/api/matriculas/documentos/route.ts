@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { NextResponse, type NextRequest } from "next/server";
 import { db } from "@/db";
-import { admissionApplications, enrollmentDocuments } from "@/db/schema";
+import { admissionApplications, enrollmentDocuments, paymentReports } from "@/db/schema";
 import { can } from "@/modules/core/auth/permissions";
 import { getSession } from "@/modules/core/auth/session";
 import { normalizeDocumentNumber } from "@/modules/core/users/schemas";
@@ -16,13 +16,13 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
  */
 export async function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams;
-  const tipo = sp.get("tipo"); // "doc" | "pago"
+  const tipo = sp.get("tipo"); // "doc" | "pago" | "reporte"
   const id = sp.get("id") ?? "";
   const radicado = (sp.get("radicado") ?? "").trim().toUpperCase();
   const docAcudiente = normalizeDocumentNumber(sp.get("doc") ?? "");
   const forceDownload = sp.get("descargar") === "1";
 
-  if ((tipo !== "doc" && tipo !== "pago") || !UUID_RE.test(id)) {
+  if ((tipo !== "doc" && tipo !== "pago" && tipo !== "reporte") || !UUID_RE.test(id)) {
     return new NextResponse("Parámetros inválidos.", { status: 400 });
   }
 
@@ -32,7 +32,22 @@ export async function GET(req: NextRequest) {
   let storageKey: string | null = null;
   let fileName = "documento-matricula";
 
-  if (tipo === "doc") {
+  if (tipo === "reporte") {
+    // Comprobante de pensión: Tesorería o el mismo acudiente que lo reportó.
+    if (!session) return new NextResponse("No autenticado.", { status: 401 });
+    const [row] = await db
+      .select({ receiptKey: paymentReports.receiptKey, reportedBy: paymentReports.reportedBy })
+      .from(paymentReports)
+      .where(eq(paymentReports.id, id))
+      .limit(1);
+    if (!row?.receiptKey) return new NextResponse("Comprobante no encontrado.", { status: 404 });
+    const isTreasury = can(session.user.role, "billing.manage");
+    if (!isTreasury && row.reportedBy !== session.user.id) {
+      return new NextResponse("No autorizado.", { status: 403 });
+    }
+    storageKey = row.receiptKey;
+    fileName = "comprobante-pension";
+  } else if (tipo === "doc") {
     const [row] = await db
       .select({
         storageKey: enrollmentDocuments.storageKey,

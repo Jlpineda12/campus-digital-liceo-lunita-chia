@@ -55,6 +55,17 @@ export function isRole(value: unknown): value is Role {
 /** Roles con gestión institucional (acceso administrativo con trazabilidad). */
 export const STAFF_ROLES = ["COORDINATOR", "ADMIN"] as const satisfies readonly Role[];
 
+/**
+ * Roles con acceso al Campus. Los acudientes NO inician sesión: quedan como
+ * contacto de la familia (correos, cartera) y la familia entra con la cuenta
+ * del estudiante; los pagos se hacen en el portal público de /matriculas.
+ */
+export const CAMPUS_LOGIN_ROLES = ["STUDENT", "TEACHER", "COORDINATOR", "ADMIN"] as const satisfies readonly Role[];
+
+export function hasCampusAccess(role: Role): boolean {
+  return (CAMPUS_LOGIN_ROLES as readonly Role[]).includes(role);
+}
+
 export function isStaff(role: Role): boolean {
   return (STAFF_ROLES as readonly Role[]).includes(role);
 }

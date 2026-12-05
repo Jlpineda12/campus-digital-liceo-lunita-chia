@@ -10,6 +10,14 @@ import { buildContentSecurityPolicy, createNonce } from "@/modules/core/security
  */
 const PROTECTED_PREFIXES = ["/dashboard", "/aula", "/siga", "/admin"];
 
+/**
+ * Páginas con datos de pago o de acceso: el navegador no debe guardarlas en
+ * caché (computador compartido, botón «atrás» después de salir) ni enviar la
+ * URL completa como referente a terceros (p. ej. el id de la transacción de
+ * Wompi en `/pagos/resultado`).
+ */
+const SENSITIVE_PREFIXES = ["/matriculas", "/pagos", "/login", "/seguridad", "/cambiar-clave", "/recuperar-clave"];
+
 export function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
   const isProtected = PROTECTED_PREFIXES.some(
@@ -31,6 +39,10 @@ export function proxy(request: NextRequest) {
 
   const response = NextResponse.next({ request: { headers: requestHeaders } });
   response.headers.set("Content-Security-Policy", csp);
+  if (SENSITIVE_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`))) {
+    response.headers.set("Cache-Control", "no-store, max-age=0");
+    response.headers.set("Referrer-Policy", "no-referrer");
+  }
   return response;
 }
 

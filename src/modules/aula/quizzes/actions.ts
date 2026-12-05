@@ -1,108 +1,195 @@
 "use server";
 
-import { and, asc, eq, sql } from "drizzle-orm";
+import { randomInt } from "node:crypto";
+import { and, eq, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import { refresh } from "next/cache";
 import { z } from "zod";
 import { db } from "@/db";
 import {
   activities,
   courseUnits,
+  questionBankItems,
   quizAttempts,
   quizQuestions,
+  quizSettings,
+  sieeCompetencies,
+  sieeGradeColumns,
 } from "@/db/schema";
+import { QUIZ_GRADE_POLICIES, QUIZ_REVIEW_MODES } from "@/db/schema/aula";
 import { SIEE_DIMENSIONS } from "@/db/schema/siga";
 import { recordAudit } from "@/modules/core/audit/service";
 import { requireSession } from "@/modules/core/auth/guards";
 import { formText } from "@/modules/core/auth/schemas";
 import { getRequestMeta } from "@/modules/core/auth/session";
+import { remainingWeight } from "@/modules/siga/siee-grades/calculator";
 import { ensureCompetencies } from "@/modules/siga/siee-grades/queries";
 import { resolveCourseAccess } from "../access";
 import type { AulaActionState } from "../actions";
-import { createLinkedSieeColumn, syncSubmissionScoreToSiee } from "../grade-sync/sync";
+import { createLinkedSieeColumn } from "../grade-sync/sync";
 import { sanitizeAulaText } from "../sanitize";
-import { deletePrivateAulaFile, MAX_IMAGE_FILE_BYTES, savePrivateAulaFile } from "../storage";
+import { MAX_IMAGE_FILE_BYTES, savePrivateAulaFile } from "../storage";
+import { buildAttemptLayout, computeAttemptDeadline, isBeforeDeadline, specToStorage } from "./engine";
+import { validateQuestionInput } from "./question-schema";
 import {
-  evaluateQuizAttempt,
-  isQuizWithinTimeLimit,
-  type AutoQuestionType,
-} from "./evaluator";
+  attemptDeadline,
+  courseBankScope,
+  deleteImageIfUnused,
+  finalizeAttempt,
+  loadAccommodation,
+  loadQuizQuestions,
+  loadQuizSettings,
+  parseAnswersJson,
+  syncQuizScore,
+} from "./server";
 
-const createQuizSchema = z.object({
-  courseAssignmentId: z.uuid(),
-  unitId: z.uuid({ error: "Selecciona una unidad." }),
-  title: z.string({ error: "Escribe un título." }).trim().min(3, "Mínimo 3 caracteres.").max(120),
-  instructions: z.string().trim().max(2000).optional().default(""),
-  dueDate: z.string().trim().optional().default(""),
-  timeLimitMinutes: z.coerce.number().int().min(0).max(180).default(20),
-  maxAttempts: z.coerce.number().int().min(1).max(3).default(1),
-  syncToSiga: z.boolean().default(false),
+/* ---------------------------------------------------------------------------
+   Utilidades
+   --------------------------------------------------------------------------- */
+
+const BOGOTA_OFFSET = "-05:00";
+
+/** `YYYY-MM-DDTHH:mm` (o solo fecha → fin del día) en hora de Colombia. */
+function parseLocalDateTime(raw: string | undefined, endOfDay: boolean): Date | null | "invalid" {
+  const v = (raw ?? "").trim();
+  if (!v) return null;
+  const iso = /^\d{4}-\d{2}-\d{2}$/.test(v) ? `${v}T${endOfDay ? "23:59" : "00:00"}` : v;
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(iso)) return "invalid";
+  const d = new Date(`${iso}:00${BOGOTA_OFFSET}`);
+  return Number.isNaN(d.getTime()) ? "invalid" : d;
+}
+
+const randomFn = () => randomInt(0, 2 ** 31) / 2 ** 31;
+
+async function findQuiz(activityId: string, courseAssignmentId: string) {
+  const [act] = await db
+    .select({
+      id: activities.id,
+      title: activities.title,
+      unitId: activities.unitId,
+      periodId: courseUnits.periodId,
+      dueDate: activities.dueDate,
+      timeLimitMinutes: activities.timeLimitMinutes,
+      maxAttempts: activities.maxAttempts,
+      syncToSiga: activities.syncToSiga,
+      maxScore: activities.maxScore,
+      isPublished: activities.isPublished,
+    })
+    .from(activities)
+    .innerJoin(courseUnits, eq(courseUnits.id, activities.unitId))
+    .where(
+      and(
+        eq(activities.id, activityId),
+        eq(activities.type, "QUIZ"),
+        eq(courseUnits.courseAssignmentId, courseAssignmentId),
+      ),
+    )
+    .limit(1);
+  return act ?? null;
+}
+
+const checkbox = (formData: FormData, name: string) => formData.get(name) === "on";
+
+/* ---------------------------------------------------------------------------
+   Configuración del examen (creación y edición)
+   --------------------------------------------------------------------------- */
+
+const settingsSchema = z.object({
+  title: z.string({ error: "Escribe un título." }).trim().min(3, "Título: mínimo 3 caracteres.").max(120),
+  instructions: z.string().trim().max(2000).default(""),
+  opensAt: z.string().trim().default(""),
+  closesAt: z.string().trim().default(""),
+  timeLimitMinutes: z.coerce.number().int().min(0).max(240, "Máximo 240 minutos."),
+  maxAttempts: z.coerce.number().int().min(1).max(5, "Máximo 5 intentos."),
+  drawCount: z.coerce.number().int().min(0).max(200),
+  reviewMode: z.enum(QUIZ_REVIEW_MODES),
+  gradePolicy: z.enum(QUIZ_GRADE_POLICIES),
   sieeDimension: z.enum(SIEE_DIMENSIONS).optional(),
-  weightPercent: z.coerce.number().min(1).max(100).optional(),
+  weightPercent: z.coerce.number().min(1, "El porcentaje mínimo es 1%.").max(100).optional(),
 });
 
-/** Crea un cuestionario autocalificable (con sincronización opcional a SIGA). */
-export async function createQuizAction(
-  _prev: AulaActionState,
-  formData: FormData,
-): Promise<AulaActionState> {
-  const actor = await requireSession();
-  const syncToSiga = formData.get("syncToSiga") === "on";
-  const parsed = createQuizSchema.safeParse({
-    courseAssignmentId: formText(formData, "courseAssignmentId"),
-    unitId: formText(formData, "unitId"),
+function readSettings(formData: FormData) {
+  const syncToSiga = checkbox(formData, "syncToSiga");
+  const parsed = settingsSchema.safeParse({
     title: formText(formData, "title"),
-    instructions: formText(formData, "instructions"),
-    dueDate: formText(formData, "dueDate"),
-    timeLimitMinutes: formText(formData, "timeLimitMinutes") || "20",
+    instructions: formText(formData, "instructions") ?? "",
+    opensAt: formText(formData, "opensAt") ?? "",
+    closesAt: formText(formData, "closesAt") ?? formText(formData, "dueDate") ?? "",
+    timeLimitMinutes: formText(formData, "timeLimitMinutes") || "0",
     maxAttempts: formText(formData, "maxAttempts") || "1",
-    syncToSiga,
-    sieeDimension: syncToSiga ? formText(formData, "sieeDimension") : undefined,
-    weightPercent: syncToSiga ? formText(formData, "weightPercent")?.replace(",", ".") : undefined,
+    drawCount: formText(formData, "drawCount") || "0",
+    reviewMode: formText(formData, "reviewMode") || "IMMEDIATE",
+    gradePolicy: formText(formData, "gradePolicy") || "BEST",
+    sieeDimension: syncToSiga ? formText(formData, "sieeDimension") || undefined : undefined,
+    weightPercent: syncToSiga ? formText(formData, "weightPercent")?.replace(",", ".") || undefined : undefined,
   });
-  if (!parsed.success) {
-    return { status: "error", message: parsed.error.issues[0]?.message ?? "Revisa los datos del cuestionario." };
+  if (!parsed.success) return { ok: false as const, message: parsed.error.issues[0]?.message ?? "Revisa la configuración." };
+
+  const opensAt = parseLocalDateTime(parsed.data.opensAt, false);
+  const closesAt = parseLocalDateTime(parsed.data.closesAt, true);
+  if (opensAt === "invalid" || closesAt === "invalid") return { ok: false as const, message: "Fecha u hora inválida." };
+  if (opensAt && closesAt && closesAt <= opensAt) {
+    return { ok: false as const, message: "El cierre debe ser posterior a la apertura." };
   }
-  const input = parsed.data;
-  const access = await resolveCourseAccess(actor, input.courseAssignmentId);
-  if (!access?.canManage) {
-    return { status: "error", message: "Solo el docente titular puede crear cuestionarios." };
+  if (syncToSiga && (!parsed.data.sieeDimension || !parsed.data.weightPercent)) {
+    return { ok: false as const, message: "Para subir la nota a SIGA elige el tipo de nota y su porcentaje." };
   }
+  return {
+    ok: true as const,
+    value: {
+      ...parsed.data,
+      title: sanitizeAulaText(parsed.data.title),
+      instructions: sanitizeAulaText(parsed.data.instructions),
+      opensAt,
+      closesAt,
+      syncToSiga,
+      shuffleQuestions: checkbox(formData, "shuffleQuestions"),
+      shuffleOptions: checkbox(formData, "shuffleOptions"),
+      examMode: checkbox(formData, "examMode"),
+      allowReadAloud: checkbox(formData, "allowReadAloud"),
+      drawCount: parsed.data.drawCount > 0 ? parsed.data.drawCount : null,
+    },
+  };
+}
+
+/** Crea un cuestionario o examen con su configuración (y vínculo opcional a SIGA). */
+export async function createQuizAction(_prev: AulaActionState, formData: FormData): Promise<AulaActionState> {
+  const actor = await requireSession();
+  const courseAssignmentId = formText(formData, "courseAssignmentId") ?? "";
+  const unitId = formText(formData, "unitId") ?? "";
+  if (!z.uuid().safeParse(courseAssignmentId).success) return { status: "error", message: "Curso inválido." };
+  if (!z.uuid().safeParse(unitId).success) return { status: "error", message: "Selecciona una unidad." };
+
+  // Valores por defecto razonables cuando el formulario rápido no envía todo.
+  if (!formData.has("shuffleOptions")) formData.set("shuffleOptions", "on");
+  if (!formData.has("allowReadAloud")) formData.set("allowReadAloud", "on");
+  if (!formData.get("timeLimitMinutes")) formData.set("timeLimitMinutes", "20");
+  const s = readSettings(formData);
+  if (!s.ok) return { status: "error", message: s.message };
+  const input = s.value;
+
+  const access = await resolveCourseAccess(actor, courseAssignmentId);
+  if (!access?.canManage) return { status: "error", message: "Solo el docente titular puede crear cuestionarios." };
 
   const [unit] = await db
     .select({ id: courseUnits.id, periodId: courseUnits.periodId })
     .from(courseUnits)
-    .where(and(eq(courseUnits.id, input.unitId), eq(courseUnits.courseAssignmentId, input.courseAssignmentId)))
+    .where(and(eq(courseUnits.id, unitId), eq(courseUnits.courseAssignmentId, courseAssignmentId)))
     .limit(1);
   if (!unit) return { status: "error", message: "La unidad no pertenece a este curso." };
 
-  let dueDate: Date | null = null;
-  if (input.dueDate) {
-    const d = new Date(`${input.dueDate}T23:59:00-05:00`);
-    if (Number.isNaN(d.getTime())) return { status: "error", message: "Fecha límite inválida." };
-    dueDate = d;
-  }
-
-  if (input.syncToSiga) {
-    if (!input.sieeDimension || !input.weightPercent) {
-      return { status: "error", message: "Para sincronizar con SIGA indica la dimensión y el porcentaje." };
-    }
-    await ensureCompetencies(input.courseAssignmentId, unit.periodId, access.course.assessmentMode);
-  }
-
-  const title = sanitizeAulaText(input.title);
-  const instructions = sanitizeAulaText(input.instructions);
+  if (input.syncToSiga) await ensureCompetencies(courseAssignmentId, unit.periodId, access.course.assessmentMode);
   const { ip } = await getRequestMeta();
 
-  const txResult = await db
+  const result = await db
     .transaction(async (tx) => {
       const [created] = await tx
         .insert(activities)
         .values({
           unitId: unit.id,
           type: "QUIZ",
-          title,
-          instructionsSanitized: instructions,
-          dueDate,
+          title: input.title,
+          instructionsSanitized: input.instructions,
+          dueDate: input.closesAt,
           timeLimitMinutes: input.timeLimitMinutes > 0 ? input.timeLimitMinutes : null,
           maxAttempts: input.maxAttempts,
           syncToSiga: input.syncToSiga,
@@ -110,13 +197,25 @@ export async function createQuizAction(
         })
         .returning({ id: activities.id });
 
+      await tx.insert(quizSettings).values({
+        activityId: created!.id,
+        opensAt: input.opensAt,
+        shuffleQuestions: input.shuffleQuestions,
+        shuffleOptions: input.shuffleOptions,
+        drawCount: input.drawCount,
+        reviewMode: input.reviewMode,
+        examMode: input.examMode,
+        allowReadAloud: input.allowReadAloud,
+        gradePolicy: input.gradePolicy,
+      });
+
       if (input.syncToSiga && input.sieeDimension && input.weightPercent) {
         const linked = await createLinkedSieeColumn(tx, {
           activityId: created!.id,
-          courseAssignmentId: input.courseAssignmentId,
+          courseAssignmentId,
           periodId: unit.periodId,
           dimension: input.sieeDimension,
-          title,
+          title: input.title,
           weightPercent: input.weightPercent,
           actorUserId: actor.id,
           ipAddress: ip,
@@ -130,98 +229,225 @@ export async function createQuizAction(
           action: "AULA_ACTIVITY_CREATED",
           entityType: "quiz",
           entityId: created!.id,
-          after: { title, timeLimitMinutes: input.timeLimitMinutes, syncToSiga: input.syncToSiga },
+          after: {
+            title: input.title,
+            timeLimitMinutes: input.timeLimitMinutes,
+            syncToSiga: input.syncToSiga,
+            dimension: input.sieeDimension ?? null,
+            weightPercent: input.weightPercent ?? null,
+            gradePolicy: input.gradePolicy,
+          },
           ipAddress: ip,
         },
         tx,
       );
       return { ok: true as const };
     })
-    .catch((err: unknown) => ({
-      ok: false as const,
-      message: err instanceof Error ? err.message : "No pudimos crear el cuestionario.",
-    }));
+    .catch((err: unknown) => ({ ok: false as const, message: err instanceof Error ? err.message : "No pudimos crear el cuestionario." }));
 
-  if (!txResult.ok) return { status: "error", message: txResult.message };
-
+  if (!result.ok) return { status: "error", message: result.message };
   refresh();
-  return {
-    status: "success",
-    message: `Cuestionario «${title}» creado. Ábrelo para agregar sus preguntas.`,
-  };
+  return { status: "success", message: `Cuestionario «${input.title}» creado. Ábrelo para agregar sus preguntas.` };
 }
 
-const addQuestionSchema = z.object({
-  courseAssignmentId: z.uuid(),
-  activityId: z.uuid(),
-  questionType: z.enum(["SINGLE_CHOICE", "MULTI_CHOICE", "TRUE_FALSE"]),
-  prompt: z.string({ error: "Escribe el enunciado de la pregunta." }).trim().min(5, "Mínimo 5 caracteres.").max(1000),
-  imageAlt: z.string().trim().max(240).optional().default(""),
-  points: z.coerce.number().min(0.5).max(50).default(1),
-  options: z
-    .array(z.object({ id: z.string().min(1), label: z.string().trim().min(1).max(300) }))
-    .min(2, "Agrega al menos 2 opciones.")
-    .max(6, "Máximo 6 opciones."),
-  correctOptionIds: z.array(z.string().min(1)).min(1, "Marca al menos una respuesta correcta."),
-});
+/**
+ * Edita la configuración del examen, incluida la nota que sube a SIGA: tipo de nota
+ * (dimensión SIEE), porcentaje y qué intento cuenta. Al activar o cambiar el vínculo,
+ * vuelve a subir las notas ya calificadas para que la planilla quede al día.
+ */
+export async function updateQuizSettingsAction(_prev: AulaActionState, formData: FormData): Promise<AulaActionState> {
+  const actor = await requireSession();
+  const courseAssignmentId = formText(formData, "courseAssignmentId") ?? "";
+  const activityId = formText(formData, "activityId") ?? "";
+  if (!z.uuid().safeParse(courseAssignmentId).success || !z.uuid().safeParse(activityId).success) {
+    return { status: "error", message: "Datos inválidos." };
+  }
+  const s = readSettings(formData);
+  if (!s.ok) return { status: "error", message: s.message };
+  const input = s.value;
+
+  const access = await resolveCourseAccess(actor, courseAssignmentId);
+  if (!access?.canManage) return { status: "error", message: "Solo el docente titular puede configurar el examen." };
+  const quiz = await findQuiz(activityId, courseAssignmentId);
+  if (!quiz) return { status: "error", message: "Cuestionario no encontrado." };
+
+  if (input.syncToSiga) await ensureCompetencies(courseAssignmentId, quiz.periodId, access.course.assessmentMode);
+  const before = await loadQuizSettings(activityId);
+  const { ip } = await getRequestMeta();
+  const now = new Date();
+
+  const result = await db
+    .transaction(async (tx) => {
+      await tx
+        .update(activities)
+        .set({
+          title: input.title,
+          instructionsSanitized: input.instructions,
+          dueDate: input.closesAt,
+          timeLimitMinutes: input.timeLimitMinutes > 0 ? input.timeLimitMinutes : null,
+          maxAttempts: input.maxAttempts,
+          syncToSiga: input.syncToSiga,
+        })
+        .where(eq(activities.id, activityId));
+
+      const settingsValues = {
+        opensAt: input.opensAt,
+        shuffleQuestions: input.shuffleQuestions,
+        shuffleOptions: input.shuffleOptions,
+        drawCount: input.drawCount,
+        reviewMode: input.reviewMode,
+        examMode: input.examMode,
+        allowReadAloud: input.allowReadAloud,
+        gradePolicy: input.gradePolicy,
+        updatedAt: now,
+      };
+      await tx
+        .insert(quizSettings)
+        .values({ activityId, ...settingsValues })
+        .onConflictDoUpdate({ target: quizSettings.activityId, set: settingsValues });
+
+      let sigaNote = "";
+      let resync = false;
+      if (input.syncToSiga && input.sieeDimension && input.weightPercent) {
+        const [column] = await tx
+          .select({ id: sieeGradeColumns.id, competencyId: sieeGradeColumns.competencyId, weightPercent: sieeGradeColumns.weightPercent })
+          .from(sieeGradeColumns)
+          .where(eq(sieeGradeColumns.linkedActivityId, activityId))
+          .limit(1);
+
+        if (!column) {
+          const linked = await createLinkedSieeColumn(tx, {
+            activityId,
+            courseAssignmentId,
+            periodId: quiz.periodId,
+            dimension: input.sieeDimension,
+            title: input.title,
+            weightPercent: input.weightPercent,
+            actorUserId: actor.id,
+            ipAddress: ip,
+          });
+          if (!linked.ok) throw new Error(linked.message);
+          resync = true;
+          sigaNote = " Se creó la columna en la planilla SIGA.";
+        } else {
+          const [competency] = await tx
+            .select({ id: sieeCompetencies.id })
+            .from(sieeCompetencies)
+            .where(
+              and(
+                eq(sieeCompetencies.courseAssignmentId, courseAssignmentId),
+                eq(sieeCompetencies.periodId, quiz.periodId),
+                eq(sieeCompetencies.dimension, input.sieeDimension),
+              ),
+            )
+            .limit(1);
+          if (!competency) throw new Error("No encontramos ese tipo de nota en la planilla de este periodo.");
+          const siblings = await tx
+            .select({ weightPercent: sieeGradeColumns.weightPercent })
+            .from(sieeGradeColumns)
+            .where(and(eq(sieeGradeColumns.competencyId, competency.id), ne(sieeGradeColumns.id, column.id)));
+          const available = remainingWeight(siblings);
+          if (input.weightPercent > available) {
+            throw new Error(`En ese tipo de nota solo queda ${available}% disponible en la planilla SIGA.`);
+          }
+          if (column.competencyId !== competency.id || Number(column.weightPercent) !== input.weightPercent) {
+            await tx
+              .update(sieeGradeColumns)
+              .set({ competencyId: competency.id, weightPercent: input.weightPercent, title: input.title.slice(0, 60) })
+              .where(eq(sieeGradeColumns.id, column.id));
+            sigaNote = " Planilla SIGA actualizada.";
+          }
+          resync = !quiz.syncToSiga || before.gradePolicy !== input.gradePolicy;
+        }
+      } else if (quiz.syncToSiga && !input.syncToSiga) {
+        sigaNote = " Las notas ya subidas se conservan en SIGA; las nuevas ya no se sincronizarán.";
+      }
+
+      let resynced = 0;
+      if (resync) {
+        const enrollmentsWithScores = await tx
+          .selectDistinct({ enrollmentId: quizAttempts.enrollmentId })
+          .from(quizAttempts)
+          .where(and(eq(quizAttempts.activityId, activityId), isNotNull(quizAttempts.finalScore)));
+        for (const e of enrollmentsWithScores) {
+          const r = await syncQuizScore(tx, {
+            activityId,
+            enrollmentId: e.enrollmentId,
+            maxScore: 5,
+            actorUserId: actor.id,
+            ipAddress: ip,
+            now,
+            policy: input.gradePolicy,
+          });
+          if (r.synced) resynced += 1;
+        }
+      }
+
+      await recordAudit(
+        {
+          actorUserId: actor.id,
+          action: "AULA_QUIZ_SETTINGS_UPDATED",
+          entityType: "quiz",
+          entityId: activityId,
+          before: { ...before, syncToSiga: quiz.syncToSiga, timeLimitMinutes: quiz.timeLimitMinutes, maxAttempts: quiz.maxAttempts },
+          after: {
+            ...input,
+            instructions: undefined,
+            opensAt: input.opensAt?.toISOString() ?? null,
+            closesAt: input.closesAt?.toISOString() ?? null,
+          },
+          ipAddress: ip,
+        },
+        tx,
+      );
+      return { ok: true as const, sigaNote: resynced > 0 ? `${sigaNote} ${resynced} nota(s) subidas a SIGA.` : sigaNote };
+    })
+    .catch((err: unknown) => ({ ok: false as const, message: err instanceof Error ? err.message : "No pudimos guardar la configuración." }));
+
+  if (!result.ok) return { status: "error", message: result.message };
+  refresh();
+  return { status: "success", message: `Configuración guardada.${result.sigaNote}` };
+}
+
+/* ---------------------------------------------------------------------------
+   Preguntas
+   --------------------------------------------------------------------------- */
 
 /**
- * Agrega una pregunta autocalificable a un cuestionario (con imagen opcional de ejercicio
- * guardada en almacenamiento privado y validada por magic bytes). Solo docente titular.
+ * Agrega una pregunta de cualquiera de los 9 tipos (imagen opcional validada por
+ * magic bytes en almacenamiento privado). Opcionalmente la guarda también en el banco.
  */
 export async function addQuizQuestionAction(formData: FormData): Promise<AulaActionState> {
   const actor = await requireSession();
+  const courseAssignmentId = formText(formData, "courseAssignmentId") ?? "";
+  const activityId = formText(formData, "activityId") ?? "";
+  if (!z.uuid().safeParse(courseAssignmentId).success || !z.uuid().safeParse(activityId).success) {
+    return { status: "error", message: "Datos inválidos." };
+  }
 
-  let parsedOptions: unknown = [];
-  let parsedCorrect: unknown = [];
+  let rawSpec: unknown;
   try {
-    parsedOptions = JSON.parse(formText(formData, "optionsJson") ?? "[]");
-    parsedCorrect = JSON.parse(formText(formData, "correctOptionIdsJson") ?? "[]");
+    rawSpec = JSON.parse(formText(formData, "specJson") ?? "null");
   } catch {
-    return { status: "error", message: "Opciones de respuesta con formato inválido." };
+    return { status: "error", message: "Respuestas con formato inválido." };
   }
+  const v = validateQuestionInput(
+    {
+      prompt: formText(formData, "prompt"),
+      points: formText(formData, "points") || "1",
+      feedback: formText(formData, "feedback") ?? "",
+      competency: formText(formData, "competency") ?? "",
+      difficulty: formText(formData, "difficulty") || "MEDIO",
+    },
+    rawSpec,
+  );
+  if (!v.ok) return { status: "error", message: v.message };
+  const q = v.value;
 
-  const parsed = addQuestionSchema.safeParse({
-    courseAssignmentId: formText(formData, "courseAssignmentId"),
-    activityId: formText(formData, "activityId"),
-    questionType: formText(formData, "questionType"),
-    prompt: formText(formData, "prompt"),
-    imageAlt: formText(formData, "imageAlt") ?? "",
-    points: formText(formData, "points") || "1",
-    options: parsedOptions,
-    correctOptionIds: parsedCorrect,
-  });
-  if (!parsed.success) {
-    return { status: "error", message: parsed.error.issues[0]?.message ?? "Revisa la pregunta." };
-  }
-  const data = parsed.data;
-  const access = await resolveCourseAccess(actor, data.courseAssignmentId);
-  if (!access?.canManage) {
-    return { status: "error", message: "Solo el docente titular puede editar preguntas." };
-  }
-
-  const [act] = await db
-    .select({ id: activities.id })
-    .from(activities)
-    .innerJoin(courseUnits, eq(courseUnits.id, activities.unitId))
-    .where(
-      and(
-        eq(activities.id, data.activityId),
-        eq(activities.type, "QUIZ"),
-        eq(courseUnits.courseAssignmentId, data.courseAssignmentId),
-      ),
-    )
-    .limit(1);
-  if (!act) return { status: "error", message: "Cuestionario no encontrado." };
-
-  const validOptionIds = new Set(data.options.map((o) => o.id));
-  const cleanCorrect = data.correctOptionIds.filter((id) => validOptionIds.has(id));
-  if (cleanCorrect.length === 0) {
-    return { status: "error", message: "Selecciona una respuesta correcta válida." };
-  }
-  if (data.questionType !== "MULTI_CHOICE" && cleanCorrect.length > 1) {
-    return { status: "error", message: "Este tipo de pregunta solo admite una respuesta correcta." };
-  }
+  const access = await resolveCourseAccess(actor, courseAssignmentId);
+  if (!access?.canManage) return { status: "error", message: "Solo el docente titular puede editar preguntas." };
+  const quiz = await findQuiz(activityId, courseAssignmentId);
+  if (!quiz) return { status: "error", message: "Cuestionario no encontrado." };
 
   let imageStorageKey: string | null = null;
   const rawImage = formData.get("questionImage");
@@ -235,30 +461,58 @@ export async function addQuizQuestionAction(formData: FormData): Promise<AulaAct
     if (!stored.ok) return { status: "error", message: stored.message };
     imageStorageKey = stored.storageKey;
   }
-
-  const cleanPrompt = sanitizeAulaText(data.prompt);
-  const cleanImageAlt = sanitizeAulaText(data.imageAlt).slice(0, 240);
-  const cleanOptions = data.options.map((o) => ({ id: o.id, label: sanitizeAulaText(o.label) }));
+  const imageAlt = sanitizeAulaText(formText(formData, "imageAlt") ?? "").slice(0, 240);
+  const saveToBank = checkbox(formData, "saveToBank");
+  const scope = saveToBank ? await courseBankScope(access.course.courseAssignmentId) : null;
+  const storage = specToStorage(q.spec);
   const { ip } = await getRequestMeta();
 
   await db.transaction(async (tx) => {
-    const [cnt] = await tx
-      .select({ total: sql<number>`count(*)::int` })
-      .from(quizQuestions)
-      .where(eq(quizQuestions.activityId, act.id));
+    let bankItemId: string | null = null;
+    if (saveToBank && scope) {
+      const [bank] = await tx
+        .insert(questionBankItems)
+        .values({
+          subjectId: scope.subjectId,
+          gradeId: scope.gradeId,
+          createdBy: actor.id,
+          isShared: !checkbox(formData, "bankPrivate"),
+          questionType: q.spec.type,
+          promptSanitized: q.prompt,
+          imageStorageKey,
+          imageAlt,
+          optionsJson: storage.optionsJson,
+          correctAnswerJson: storage.correctAnswerJson,
+          points: q.points,
+          feedbackText: q.feedback,
+          competency: q.competency,
+          difficulty: q.difficulty,
+          timesUsed: 1,
+        })
+        .returning({ id: questionBankItems.id });
+      bankItemId = bank!.id;
+    }
 
+    const [cnt] = await tx
+      .select({ max: sql<number>`coalesce(max(${quizQuestions.displayOrder}), -1)::int` })
+      .from(quizQuestions)
+      .where(eq(quizQuestions.activityId, quiz.id));
     const [created] = await tx
       .insert(quizQuestions)
       .values({
-        activityId: act.id,
-        questionType: data.questionType,
-        promptSanitized: cleanPrompt,
+        activityId: quiz.id,
+        questionType: q.spec.type,
+        promptSanitized: q.prompt,
         imageStorageKey,
-        imageAlt: cleanImageAlt,
-        optionsJson: cleanOptions,
-        correctAnswerJson: cleanCorrect,
-        points: data.points,
-        displayOrder: cnt?.total ?? 0,
+        imageAlt,
+        optionsJson: storage.optionsJson,
+        correctAnswerJson: storage.correctAnswerJson,
+        points: q.points,
+        displayOrder: (cnt?.max ?? -1) + 1,
+        feedbackText: q.feedback,
+        competency: q.competency,
+        difficulty: q.difficulty,
+        bankItemId,
       })
       .returning({ id: quizQuestions.id });
 
@@ -268,12 +522,7 @@ export async function addQuizQuestionAction(formData: FormData): Promise<AulaAct
         action: "AULA_QUIZ_QUESTION_SAVED",
         entityType: "quiz_question",
         entityId: created!.id,
-        after: {
-          activityId: act.id,
-          questionType: data.questionType,
-          points: data.points,
-          hasImage: Boolean(imageStorageKey),
-        },
+        after: { activityId: quiz.id, questionType: q.spec.type, points: q.points, hasImage: Boolean(imageStorageKey), bankItemId },
         ipAddress: ip,
       },
       tx,
@@ -283,27 +532,23 @@ export async function addQuizQuestionAction(formData: FormData): Promise<AulaAct
   refresh();
   return {
     status: "success",
-    message: imageStorageKey
-      ? "Pregunta con imagen de ejercicio agregada al cuestionario."
-      : "Pregunta agregada al cuestionario.",
+    message: saveToBank ? "Pregunta agregada y guardada en el banco de la materia." : "Pregunta agregada al cuestionario.",
   };
 }
 
-/** Elimina una pregunta de un cuestionario y limpia su imagen privada si existe (solo docente titular). */
-export async function deleteQuizQuestionAction(
-  _prev: AulaActionState,
-  formData: FormData,
-): Promise<AulaActionState> {
+/** Elimina una pregunta (y su imagen privada si ya nadie la usa). Solo docente titular. */
+export async function deleteQuizQuestionAction(_prev: AulaActionState, formData: FormData): Promise<AulaActionState> {
   const actor = await requireSession();
   const courseAssignmentId = formText(formData, "courseAssignmentId");
   const questionId = formText(formData, "questionId");
-  if (!courseAssignmentId || !questionId) return { status: "error", message: "Parámetros inválidos." };
-
+  if (!courseAssignmentId || !questionId || !z.uuid().safeParse(questionId).success) {
+    return { status: "error", message: "Parámetros inválidos." };
+  }
   const access = await resolveCourseAccess(actor, courseAssignmentId);
   if (!access?.canManage) return { status: "error", message: "No autorizado." };
 
   const [q] = await db
-    .select({ id: quizQuestions.id, imageStorageKey: quizQuestions.imageStorageKey })
+    .select({ id: quizQuestions.id, imageStorageKey: quizQuestions.imageStorageKey, activityId: quizQuestions.activityId })
     .from(quizQuestions)
     .innerJoin(activities, eq(activities.id, quizQuestions.activityId))
     .innerJoin(courseUnits, eq(courseUnits.id, activities.unitId))
@@ -311,222 +556,239 @@ export async function deleteQuizQuestionAction(
     .limit(1);
   if (!q) return { status: "error", message: "Pregunta no encontrada." };
 
-  await db.delete(quizQuestions).where(eq(quizQuestions.id, q.id));
-  await deletePrivateAulaFile(q.imageStorageKey);
+  const { ip } = await getRequestMeta();
+  await db.transaction(async (tx) => {
+    await tx.delete(quizQuestions).where(eq(quizQuestions.id, q.id));
+    await recordAudit(
+      { actorUserId: actor.id, action: "AULA_QUIZ_QUESTION_DELETED", entityType: "quiz_question", entityId: q.id, before: { activityId: q.activityId }, ipAddress: ip },
+      tx,
+    );
+  });
+  await deleteImageIfUnused(q.imageStorageKey);
   refresh();
   return { status: "success", message: "Pregunta eliminada." };
 }
 
-/** Inicia un intento de cuestionario marcando `startedAt` en el reloj del servidor (solo estudiante). */
-export async function startQuizAttemptAction(
-  _prev: AulaActionState,
-  formData: FormData,
-): Promise<AulaActionState> {
-  const actor = await requireSession();
-  const courseAssignmentId = formText(formData, "courseAssignmentId");
-  const activityId = formText(formData, "activityId");
-  if (!courseAssignmentId || !activityId) return { status: "error", message: "Datos inválidos." };
+/* ---------------------------------------------------------------------------
+   Intentos del estudiante
+   --------------------------------------------------------------------------- */
 
+/**
+ * Inicia un intento: verifica ventana de apertura/cierre e intentos (con ajustes PIAR),
+ * sortea y baraja la versión del estudiante y fija la hora límite en el reloj del servidor.
+ */
+export async function startQuizAttemptAction(_prev: AulaActionState, formData: FormData): Promise<AulaActionState> {
+  const actor = await requireSession();
+  const courseAssignmentId = formText(formData, "courseAssignmentId") ?? "";
+  const activityId = formText(formData, "activityId") ?? "";
+  if (!z.uuid().safeParse(courseAssignmentId).success || !z.uuid().safeParse(activityId).success) {
+    return { status: "error", message: "Datos inválidos." };
+  }
   const access = await resolveCourseAccess(actor, courseAssignmentId);
   if (!access?.canSubmit || !access.viewerEnrollmentId) {
     return { status: "error", message: "Solo el estudiante matriculado puede presentar el cuestionario." };
   }
+  const enrollmentId = access.viewerEnrollmentId;
+  const quiz = await findQuiz(activityId, courseAssignmentId);
+  if (!quiz || !quiz.isPublished) return { status: "error", message: "Cuestionario no disponible." };
 
-  const [act] = await db
-    .select({ id: activities.id, maxAttempts: activities.maxAttempts })
-    .from(activities)
-    .innerJoin(courseUnits, eq(courseUnits.id, activities.unitId))
-    .where(
-      and(
-        eq(activities.id, activityId),
-        eq(activities.type, "QUIZ"),
-        eq(activities.isPublished, true),
-        eq(courseUnits.courseAssignmentId, courseAssignmentId),
-      ),
-    )
-    .limit(1);
-  if (!act) return { status: "error", message: "Cuestionario no disponible." };
-
-  const [qCount] = await db
-    .select({ total: sql<number>`count(*)::int` })
-    .from(quizQuestions)
-    .where(eq(quizQuestions.activityId, act.id));
-  if ((qCount?.total ?? 0) === 0) {
+  const [settings, questions, accommodation] = await Promise.all([
+    loadQuizSettings(quiz.id),
+    loadQuizQuestions(quiz.id),
+    loadAccommodation(enrollmentId),
+  ]);
+  if (questions.length === 0) {
     return { status: "error", message: "El docente aún no ha publicado preguntas en este cuestionario." };
   }
+  const now = new Date();
+  if (settings.opensAt && now < settings.opensAt) return { status: "error", message: "El cuestionario todavía no está abierto." };
+  if (quiz.dueDate && now > quiz.dueDate) return { status: "error", message: "El cuestionario ya cerró." };
 
-  const existing = await db
-    .select({ id: quizAttempts.id, attemptNumber: quizAttempts.attemptNumber, submittedAt: quizAttempts.submittedAt })
-    .from(quizAttempts)
-    .where(and(eq(quizAttempts.activityId, act.id), eq(quizAttempts.enrollmentId, access.viewerEnrollmentId)));
+  const layout = buildAttemptLayout(
+    questions,
+    { shuffleQuestions: settings.shuffleQuestions, shuffleOptions: settings.shuffleOptions, drawCount: settings.drawCount },
+    randomFn,
+  );
+  const deadlineAt = computeAttemptDeadline({
+    startedAt: now,
+    timeLimitMinutes: quiz.timeLimitMinutes,
+    extraTimePercent: accommodation.extraTimePercent,
+    closesAt: quiz.dueDate,
+  });
+  const allowedAttempts = quiz.maxAttempts + accommodation.extraAttempts;
 
-  if (existing.some((a) => a.submittedAt === null)) {
-    refresh();
-    return { status: "success", message: "Retomando tu intento en curso." };
-  }
-
-  if (existing.length >= act.maxAttempts) {
-    return { status: "error", message: `Ya utilizaste tus ${act.maxAttempts} intento(s) permitidos.` };
-  }
-
-  const nextNum = existing.reduce((max, a) => Math.max(max, a.attemptNumber), 0) + 1;
-  await db.insert(quizAttempts).values({
-    activityId: act.id,
-    enrollmentId: access.viewerEnrollmentId,
-    attemptNumber: nextNum,
-    startedAt: new Date(),
+  const outcome = await db.transaction(async (tx) => {
+    // Bloqueo por estudiante+cuestionario para que dos pestañas no creen dos intentos.
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`${quiz.id}:${enrollmentId}`}))`);
+    const existing = await tx
+      .select({ attemptNumber: quizAttempts.attemptNumber, submittedAt: quizAttempts.submittedAt })
+      .from(quizAttempts)
+      .where(and(eq(quizAttempts.activityId, quiz.id), eq(quizAttempts.enrollmentId, enrollmentId)));
+    if (existing.some((a) => a.submittedAt === null)) return "resume" as const;
+    if (existing.length >= allowedAttempts) return "exhausted" as const;
+    const nextNum = existing.reduce((m, a) => Math.max(m, a.attemptNumber), 0) + 1;
+    await tx.insert(quizAttempts).values({
+      activityId: quiz.id,
+      enrollmentId,
+      attemptNumber: nextNum,
+      startedAt: now,
+      deadlineAt,
+      questionOrderJson: layout.questionOrder,
+      optionOrderJson: layout.optionOrder,
+      answersJson: {},
+      lastSavedAt: now,
+    });
+    return "started" as const;
   });
 
   refresh();
+  if (outcome === "resume") return { status: "success", message: "Retomando tu intento en curso." };
+  if (outcome === "exhausted") return { status: "error", message: `Ya utilizaste tus ${allowedAttempts} intento(s) permitidos.` };
   return { status: "success", message: "Cuestionario iniciado. ¡Mucho éxito!" };
 }
 
-const submitQuizSchema = z.object({
+const answersSchema = z
+  .record(z.uuid(), z.array(z.string().max(20_000)).max(20))
+  .refine((r) => Object.keys(r).length <= 200, "Demasiadas respuestas.");
+
+const progressSchema = z.object({
   courseAssignmentId: z.uuid(),
-  activityId: z.uuid(),
   attemptId: z.uuid(),
-  answersByQuestion: z.record(z.string(), z.array(z.string())),
+  answersByQuestion: answersSchema,
+  focusLossDelta: z.number().int().min(0).max(50).default(0),
 });
 
-/**
- * Recibe las respuestas del estudiante, valida reloj en servidor, autocalifica
- * a escala SIEE (1.0–5.0) y sincroniza la mejor nota con SIGA en una sola transacción.
- */
-export async function submitQuizAttemptAction(
-  input: z.input<typeof submitQuizSchema>,
-): Promise<AulaActionState> {
+export type SaveProgressResult = { status: "saved"; savedAt: string } | { status: "closed" | "error"; message: string };
+
+/** Autoguardado del intento (cada pocos segundos). Si el tiempo terminó, ya no acepta cambios. */
+export async function saveQuizProgressAction(input: z.input<typeof progressSchema>): Promise<SaveProgressResult> {
   const actor = await requireSession();
-  const parsed = submitQuizSchema.safeParse(input);
+  const parsed = progressSchema.safeParse(input);
   if (!parsed.success) return { status: "error", message: "Respuestas con formato inválido." };
-
-  const data = parsed.data;
-  const access = await resolveCourseAccess(actor, data.courseAssignmentId);
-  if (!access?.canSubmit || !access.viewerEnrollmentId) {
-    return { status: "error", message: "Solo el estudiante matriculado puede enviar este intento." };
+  if (JSON.stringify(parsed.data.answersByQuestion).length > 400_000) {
+    return { status: "error", message: "Las respuestas superan el tamaño permitido." };
   }
+  const access = await resolveCourseAccess(actor, parsed.data.courseAssignmentId);
+  if (!access?.canSubmit || !access.viewerEnrollmentId) return { status: "error", message: "No autorizado." };
 
-  const [attempt] = await db
+  const [row] = await db
     .select({
       id: quizAttempts.id,
-      activityId: quizAttempts.activityId,
-      enrollmentId: quizAttempts.enrollmentId,
-      startedAt: quizAttempts.startedAt,
       submittedAt: quizAttempts.submittedAt,
+      startedAt: quizAttempts.startedAt,
+      deadlineAt: quizAttempts.deadlineAt,
+      questionOrderJson: quizAttempts.questionOrderJson,
       timeLimitMinutes: activities.timeLimitMinutes,
-      syncToSiga: activities.syncToSiga,
-      maxScore: activities.maxScore,
     })
     .from(quizAttempts)
     .innerJoin(activities, eq(activities.id, quizAttempts.activityId))
     .innerJoin(courseUnits, eq(courseUnits.id, activities.unitId))
     .where(
       and(
-        eq(quizAttempts.id, data.attemptId),
-        eq(quizAttempts.activityId, data.activityId),
+        eq(quizAttempts.id, parsed.data.attemptId),
         eq(quizAttempts.enrollmentId, access.viewerEnrollmentId),
-        eq(courseUnits.courseAssignmentId, data.courseAssignmentId),
+        eq(courseUnits.courseAssignmentId, parsed.data.courseAssignmentId),
       ),
     )
     .limit(1);
-
-  if (!attempt) return { status: "error", message: "No encontramos tu intento activo." };
-  if (attempt.submittedAt !== null) {
-    return { status: "error", message: "Este intento ya fue enviado y calificado." };
-  }
-
-  const rawQuestions = await db
-    .select({
-      id: quizQuestions.id,
-      questionType: quizQuestions.questionType,
-      points: quizQuestions.points,
-      correctAnswerJson: quizQuestions.correctAnswerJson,
-    })
-    .from(quizQuestions)
-    .where(eq(quizQuestions.activityId, attempt.activityId))
-    .orderBy(asc(quizQuestions.displayOrder));
-
-  const evaluable = rawQuestions
-    .filter((q) => q.questionType !== "SHORT_TEXT")
-    .map((q) => ({
-      id: q.id,
-      questionType: q.questionType as AutoQuestionType,
-      points: Number(q.points) || 1,
-      correctOptionIds: Array.isArray(q.correctAnswerJson) ? q.correctAnswerJson.map(String) : [],
-    }));
+  if (!row) return { status: "error", message: "No encontramos tu intento." };
+  if (row.submittedAt) return { status: "closed", message: "Este intento ya fue enviado." };
 
   const now = new Date();
-  const withinTime = isQuizWithinTimeLimit({
-    startedAt: attempt.startedAt,
-    submittedAt: now,
-    timeLimitMinutes: attempt.timeLimitMinutes,
-  });
+  if (!isBeforeDeadline(attemptDeadline(row, row.timeLimitMinutes), now)) {
+    return { status: "closed", message: "El tiempo terminó. Se calificará lo último guardado." };
+  }
+  const order = Array.isArray(row.questionOrderJson) ? new Set(row.questionOrderJson.map(String)) : null;
+  const answers: Record<string, string[]> = {};
+  for (const [k, val] of Object.entries(parsed.data.answersByQuestion)) if (!order || order.has(k)) answers[k] = val;
 
-  const evaluation = evaluateQuizAttempt(evaluable, data.answersByQuestion);
+  await db
+    .update(quizAttempts)
+    .set({
+      answersJson: answers,
+      lastSavedAt: now,
+      focusLossCount: sql`least(${quizAttempts.focusLossCount} + ${parsed.data.focusLossDelta}, 999)`,
+    })
+    .where(and(eq(quizAttempts.id, row.id), isNull(quizAttempts.submittedAt)));
+  return { status: "saved", savedAt: now.toISOString() };
+}
+
+const submitQuizSchema = z.object({
+  courseAssignmentId: z.uuid(),
+  activityId: z.uuid(),
+  attemptId: z.uuid(),
+  answersByQuestion: answersSchema,
+  focusLossDelta: z.number().int().min(0).max(50).default(0),
+});
+
+/**
+ * Envía el intento. Califica en servidor; si llega después de la hora límite (más 30 s
+ * de gracia) se califica solo lo autoguardado a tiempo. Si hay preguntas abiertas, queda
+ * pendiente de revisión docente; si no, la nota sube sola a SIGA según la configuración.
+ */
+export async function submitQuizAttemptAction(input: z.input<typeof submitQuizSchema>): Promise<AulaActionState> {
+  const actor = await requireSession();
+  const parsed = submitQuizSchema.safeParse(input);
+  if (!parsed.success) return { status: "error", message: "Respuestas con formato inválido." };
+  const data = parsed.data;
+  const access = await resolveCourseAccess(actor, data.courseAssignmentId);
+  if (!access?.canSubmit || !access.viewerEnrollmentId) {
+    return { status: "error", message: "Solo el estudiante matriculado puede enviar este intento." };
+  }
+  const quiz = await findQuiz(data.activityId, data.courseAssignmentId);
+  if (!quiz) return { status: "error", message: "Cuestionario no encontrado." };
+  const questions = await loadQuizQuestions(quiz.id);
   const { ip } = await getRequestMeta();
+  const now = new Date();
+  const enrollmentId = access.viewerEnrollmentId;
 
-  const syncOutcome = await db.transaction(async (tx) => {
-    await tx
-      .update(quizAttempts)
-      .set({
-        submittedAt: now,
-        answersJson: data.answersByQuestion,
-        autoScore: evaluation.sieeScore,
-        finalScore: evaluation.sieeScore,
-      })
-      .where(eq(quizAttempts.id, attempt.id));
+  const outcome = await db.transaction(async (tx) => {
+    const [row] = await tx
+      .select()
+      .from(quizAttempts)
+      .where(and(eq(quizAttempts.id, data.attemptId), eq(quizAttempts.activityId, quiz.id), eq(quizAttempts.enrollmentId, enrollmentId)))
+      .for("update");
+    if (!row) return { kind: "missing" as const };
+    if (row.submittedAt) return { kind: "done" as const };
 
-    await recordAudit(
-      {
-        actorUserId: actor.id,
-        action: "AULA_QUIZ_ATTEMPT_SUBMITTED",
-        entityType: "quiz_attempt",
-        entityId: attempt.id,
-        after: {
-          activityId: attempt.activityId,
-          sieeScore: evaluation.sieeScore,
-          percent: evaluation.percent,
-          withinTime,
-        },
-        ipAddress: ip,
-      },
-      tx,
-    );
-
-    // Si está sincronizado con SIGA, sube la mejor nota de los intentos del estudiante.
-    if (attempt.syncToSiga) {
-      const allScores = await tx
-        .select({ finalScore: quizAttempts.finalScore })
-        .from(quizAttempts)
-        .where(
-          and(
-            eq(quizAttempts.activityId, attempt.activityId),
-            eq(quizAttempts.enrollmentId, attempt.enrollmentId),
-          ),
-        );
-      const best = Math.max(
-        evaluation.sieeScore,
-        ...allScores.map((r) => r.finalScore ?? 1.0),
-      );
-
-      return syncSubmissionScoreToSiee(tx, {
-        activityId: attempt.activityId,
-        enrollmentId: attempt.enrollmentId,
-        rawScore: best,
-        maxScore: attempt.maxScore,
-        actorUserId: actor.id,
-        ipAddress: ip,
-        now,
-      });
+    const onTime = isBeforeDeadline(attemptDeadline(row, quiz.timeLimitMinutes), now);
+    const answers = onTime ? data.answersByQuestion : parseAnswersJson(row.answersJson);
+    if (data.focusLossDelta > 0) {
+      await tx
+        .update(quizAttempts)
+        .set({ focusLossCount: sql`least(${quizAttempts.focusLossCount} + ${data.focusLossDelta}, 999)` })
+        .where(eq(quizAttempts.id, row.id));
     }
-    return { synced: false };
+    const res = await finalizeAttempt(tx, {
+      attempt: row,
+      questions,
+      answers,
+      now,
+      reason: onTime ? "SUBMITTED" : "TIME_UP",
+      syncToSiga: quiz.syncToSiga,
+      maxScore: quiz.maxScore,
+      actorUserId: actor.id,
+      ipAddress: ip,
+    });
+    return { kind: "ok" as const, onTime, ...res };
   });
 
+  if (outcome.kind === "missing") return { status: "error", message: "No encontramos tu intento activo." };
+  if (outcome.kind === "done") return { status: "error", message: "Este intento ya fue enviado y calificado." };
   refresh();
-  const timeNote = withinTime ? "" : " (enviado tras concluir el temporizador)";
+
+  const late = outcome.onTime ? "" : " El tiempo había terminado: se calificó lo guardado a tiempo.";
+  if (outcome.needsReview) {
+    return {
+      status: "success",
+      message: `¡Enviado! Tu docente revisará las preguntas abiertas y luego verás tu nota definitiva.${late}`,
+    };
+  }
+  const settings = await loadQuizSettings(quiz.id);
+  const score = outcome.evaluation.sieeScore.toFixed(1);
+  const shown = settings.reviewMode === "AFTER_CLOSE" ? "Tu nota quedó registrada." : `Nota: ${score} (${outcome.evaluation.percent}%).`;
   return {
     status: "success",
-    message: syncOutcome.synced
-      ? `¡Calificado al instante! Nota: ${evaluation.sieeScore.toFixed(1)} (${evaluation.percent}%) — sincronizada con SIGA${timeNote}.`
-      : `¡Calificado al instante! Nota: ${evaluation.sieeScore.toFixed(1)} (${evaluation.percent}%)${timeNote}.`,
+    message: `¡Calificado al instante! ${shown}${outcome.synced ? " Ya está en tu boletín SIGA." : ""}${late}`,
   };
 }

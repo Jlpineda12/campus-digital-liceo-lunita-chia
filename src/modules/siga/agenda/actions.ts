@@ -9,6 +9,8 @@ import { recordAudit } from "@/modules/core/audit/service";
 import { requireSession } from "@/modules/core/auth/guards";
 import { formText } from "@/modules/core/auth/schemas";
 import { getRequestMeta } from "@/modules/core/auth/session";
+import { can } from "@/modules/core/auth/permissions";
+import { queueNotification } from "@/modules/core/notifications/dispatch";
 import {
   canPublishCircular,
   canPublishInstitutional,
@@ -71,6 +73,9 @@ export async function createCircularAction(
     return { status: "error", message: "No tienes autorización para publicar en ese grupo." };
   }
 
+  // «Aviso importante»: se envía por correo aunque el acudiente haya desactivado las circulares.
+  const important = formData.get("important") === "on" && can(actor.role, "notifications.announce");
+
   const cleanTitle = sanitizeCircularText(input.title);
   const cleanBody = sanitizeCircularText(input.body);
   if (cleanTitle.length < 4 || cleanBody.length < 12) {
@@ -80,7 +85,7 @@ export async function createCircularAction(
   const now = new Date();
   const { ip } = await getRequestMeta();
 
-  await db.transaction(async (tx) => {
+  const circularId = await db.transaction(async (tx) => {
     const [created] = await tx
       .insert(circulars)
       .values({
@@ -101,15 +106,47 @@ export async function createCircularAction(
         action: "CIRCULAR_CREATED",
         entityType: "circular",
         entityId: created!.id,
-        after: { title: cleanTitle, targetScope: input.targetScope, targetGroupId, targetGradeId, targetLevelId },
+        after: {
+          title: cleanTitle,
+          targetScope: input.targetScope,
+          targetGroupId,
+          targetGradeId,
+          targetLevelId,
+          important,
+        },
         ipAddress: ip,
       },
       tx,
     );
+    return created!.id;
+  });
+
+  // Correo a los acudientes del alcance, en segundo plano (no bloquea la respuesta).
+  queueNotification({
+    category: important ? "ANNOUNCEMENT" : "CIRCULAR",
+    mandatory: important,
+    eventKey: `circular:${circularId}`,
+    entityType: "circular",
+    entityId: circularId,
+    actorUserId: actor.id,
+    audience: {
+      kind: "circular",
+      academicYearId: context.year.id,
+      scope: input.targetScope,
+      levelId: targetLevelId,
+      gradeId: targetGradeId,
+      groupId: targetGroupId,
+    },
+    content: { title: cleanTitle },
   });
 
   refresh();
-  return { status: "success", message: "Circular publicada correctamente." };
+  return {
+    status: "success",
+    message: important
+      ? "Aviso importante publicado. Las familias lo recibirán también por correo."
+      : "Circular publicada. Las familias que lo tengan activo recibirán un aviso por correo.",
+  };
 }
 
 /** Confirma lectura ("Enterado") de una circular visible para el usuario en sesión. */

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { looksLikeUsername } from "@/modules/core/credentials/username";
 import { LOGIN_MODULES } from "./redirects";
 import { ROLES } from "./roles";
 
@@ -13,9 +14,9 @@ const optionalModule = z.enum(LOGIN_MODULES).optional().catch(undefined);
 
 export const loginSchema = z.object({
   identifier: z
-    .string({ error: "Escribe tu número de documento o correo." })
+    .string({ error: "Escribe tu usuario, número de documento o correo." })
     .trim()
-    .min(3, "Escribe tu número de documento o correo.")
+    .min(3, "Escribe tu usuario, número de documento o correo.")
     .max(120, "El dato ingresado es demasiado largo."),
   password: z
     .string({ error: "Escribe tu contraseña." })
@@ -63,4 +64,14 @@ export function normalizeIdentifier(raw: string): string {
   const value = raw.trim();
   if (value.includes("@")) return value.toLowerCase();
   return value.replace(/[\s.\-]/g, "").toUpperCase();
+}
+
+/**
+ * Llave de búsqueda en /login: usuarios (`maria.gomez`) en minúsculas tal cual;
+ * correos y documentos con `normalizeIdentifier`. Es también la llave del
+ * límite de intentos por cuenta.
+ */
+export function loginKey(raw: string): string {
+  const value = raw.trim().toLowerCase();
+  return looksLikeUsername(value) ? value : normalizeIdentifier(raw);
 }

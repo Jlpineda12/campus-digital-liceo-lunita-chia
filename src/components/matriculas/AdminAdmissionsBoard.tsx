@@ -224,8 +224,9 @@ export function AdminAdmissionsBoard({
     );
   }
 
-  const matchingGroups = groups.filter((g) => g.gradeId === active.targetGradeId);
-  const candidateGroups = matchingGroups.length > 0 ? matchingGroups : groups;
+  // Solo grupos del grado y del año al que aplicó (el servidor también lo valida).
+  const candidateGroups = groups.filter((g) => g.gradeId === active.targetGradeId && g.year === active.targetYear);
+  const credentialsHref = `/admin/credenciales?anio=${active.targetYear}&q=${encodeURIComponent(active.studentDocNumber)}`;
   const approvedDocs = active.documents.filter((d) => d.status === "APPROVED").length;
   const uploadedDocs = active.documents.filter((d) => d.hasFile).length;
 
@@ -334,6 +335,17 @@ export function AdminAdmissionsBoard({
               ) : (
                 <dd className="mt-1 text-orange-solid">Pago pendiente de reporte</dd>
               )}
+              {active.paymentVerifiedAt ? (
+                <dd className="mt-1 inline-flex items-center gap-1 font-bold text-green-solid">
+                  <CheckCircle2 className="size-3.5" aria-hidden /> Pago verificado
+                </dd>
+              ) : active.paymentReference && canFormalize ? (
+                <dd className="mt-1">
+                  <a href="/admin/matriculas/pagos" className="font-bold text-cobalt">
+                    Verificar pago en Tesorería →
+                  </a>
+                </dd>
+              ) : null}
             </div>
           </dl>
 
@@ -345,16 +357,54 @@ export function AdminAdmissionsBoard({
           <section className="card grid gap-3 border-green-solid/40 bg-green-l/45">
             <div className="flex items-center gap-2 text-sm font-extrabold text-green-solid">
               <KeyRound className="size-4" aria-hidden />
-              Credenciales institucionales generadas (entregar a la familia)
+              Cuentas del Campus
             </div>
             <ul className="grid gap-2 text-xs">
               {formState.issuedCredentials.map((cred) => (
-                <li key={cred.documentNumber} className="rounded-control bg-white px-3 py-2 font-medium text-navy">
-                  <strong>{cred.role}:</strong> {cred.fullName} · Doc: <code>{cred.documentNumber}</code> · Correo:{" "}
-                  <code>{cred.email}</code> · Clave inicial: <code className="font-black text-cobalt">{cred.password}</code>
+                <li
+                  key={cred.documentNumber}
+                  className="grid gap-1 rounded-control bg-white px-3 py-2 font-medium text-navy sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-center sm:gap-3"
+                >
+                  <span className="min-w-0">
+                    <strong>{cred.role}:</strong> {cred.fullName}
+                  </span>
+                  <span>
+                    Usuario: <code className="font-black">{cred.username ?? cred.email}</code>
+                  </span>
+                  <span>
+                    {cred.password ? (
+                      <>
+                        Contraseña temporal: <code className="font-black text-cobalt">{cred.password}</code>
+                      </>
+                    ) : cred.awaitingApproval ? (
+                      <span className="font-bold text-purple-solid">Por aprobar en Credenciales</span>
+                    ) : (
+                      <span className="text-muted">Conserva su contraseña actual</span>
+                    )}
+                  </span>
                 </li>
               ))}
             </ul>
+            <p className="text-[0.72rem] text-ink-2">
+              La cuenta del estudiante ya está en su grupo y sus cursos, pero no da acceso hasta que Secretaría la
+              apruebe en Credenciales; ahí se genera la contraseña temporal para imprimir la ficha. Al primer ingreso
+              se pide cambiarla. El acudiente no recibe cuenta propia: la familia entra con el usuario del estudiante.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <a href={credentialsHref} className={pillButtonClass({ variant: "navy", size: "sm" })}>
+                <KeyRound aria-hidden /> Aprobar acceso en Credenciales
+              </a>
+            </div>
+          </section>
+        )}
+        {active.status === "ENROLLED" && canFormalize && formState.status !== "success" && (
+          <section className="card flex flex-wrap items-center justify-between gap-3 bg-white">
+            <p className="text-xs text-ink-2">
+              Matrícula formalizada. La cuenta del estudiante se aprueba y se imprime desde Credenciales.
+            </p>
+            <a href={credentialsHref} className={pillButtonClass({ variant: "outline", size: "sm" })}>
+              <KeyRound aria-hidden /> Ver credenciales
+            </a>
           </section>
         )}
 
@@ -414,28 +464,42 @@ export function AdminAdmissionsBoard({
               <form action={formAction} className="card grid gap-3 border-cobalt/30 bg-white">
                 <div className="flex items-center gap-2">
                   <UserCheck className="size-4 text-cobalt" aria-hidden />
-                  <h3 className="text-sm font-bold text-navy">Formalizar matrícula (Secretaría)</h3>
+                  <h3 className="text-sm font-bold text-navy">Formalizar y asignar curso (Secretaría)</h3>
                 </div>
                 <input type="hidden" name="applicationId" value={active.id} />
-                <div>
-                  <label htmlFor="formalize-group" className="field-label">
-                    Asignar grupo destino
-                  </label>
-                  <select id="formalize-group" name="groupId" className="input min-h-10 text-sm font-bold">
-                    {candidateGroups.map((g) => (
-                      <option key={g.id} value={g.id}>
-                        {g.name} ({g.gradeName}) · {g.enrolledCount}/{g.capacity} cupos
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <p className="text-[0.72rem] text-muted">
-                  Crea o vincula estudiante + acudiente, activa la matrícula oficial y genera credenciales si es familia
-                  nueva.
-                </p>
-                <button type="submit" disabled={formPending} className={pillButtonClass({ variant: "navy", size: "sm" })}>
-                  {formPending ? "Formalizando…" : "Aprobar y formalizar matrícula"}
-                </button>
+                {candidateGroups.length === 0 ? (
+                  <p className="rounded-control bg-orange-l/60 px-3 py-2.5 text-xs font-semibold text-navy">
+                    Aún no hay grupos de {active.targetGradeName} para {active.targetYear}. Créalos en{" "}
+                    <a href="/admin/estructura" className="font-bold text-cobalt">
+                      Estructura académica
+                    </a>{" "}
+                    para poder asignar el curso.
+                  </p>
+                ) : (
+                  <>
+                    <div>
+                      <label htmlFor="formalize-group" className="field-label">
+                        Asignar grupo destino {active.targetYear}
+                      </label>
+                      <select id="formalize-group" name="groupId" className="input min-h-10 text-sm font-bold">
+                        {candidateGroups.map((g) => (
+                          <option key={g.id} value={g.id}>
+                            {g.name} ({g.gradeName}) · {g.enrolledCount}/{g.capacity} cupos
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <p className="text-[0.72rem] text-muted">
+                      Matricula al estudiante en el grupo y sus cursos del Aula Virtual, crea su cuenta automáticamente
+                      (usuario con su nombre, por aprobar en Credenciales), registra al acudiente como contacto de la familia (sin cuenta propia: la familia entra con el usuario del estudiante) y genera en
+                      cartera la matrícula y las 10 pensiones con sus descuentos.
+                      {!active.paymentVerifiedAt && " El pago de matrícula aún no está verificado: quedará pendiente."}
+                    </p>
+                    <button type="submit" disabled={formPending} className={pillButtonClass({ variant: "navy", size: "sm" })}>
+                      {formPending ? "Formalizando…" : "Formalizar matrícula y asignar curso"}
+                    </button>
+                  </>
+                )}
               </form>
             )}
           </div>

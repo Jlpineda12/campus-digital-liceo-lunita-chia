@@ -22,6 +22,20 @@ import {
   earlyBirdAtSubmission,
 } from "@/modules/matriculas/discount-policy";
 import type { PublicGradeOption, RenewalChildCandidate } from "@/modules/matriculas/queries";
+import {
+  DISABILITY_LABELS,
+  DISABILITY_TYPES,
+  ETHNIC_GROUPS,
+  ETHNIC_LABELS,
+  RESIDENCE_ZONES,
+  SEX_LABELS,
+  SISBEN_GROUPS,
+  SISBEN_LABELS,
+  STUDENT_SEXES,
+  VICTIM_LABELS,
+  VICTIM_OPTIONS,
+  ZONE_LABELS,
+} from "@/modules/matriculas/simat";
 
 const STEPS = [
   { title: "Grado", hint: "Tipo de familia y grado 2027" },
@@ -151,7 +165,7 @@ export function AdmissionApplyWizard({
     }
   }
 
-  const sectionClass = "grid gap-5 rounded-2xl border border-line bg-white p-6 shadow-xs";
+  const sectionClass = "grid gap-5 rounded-2xl border border-line bg-white p-4 shadow-xs sm:p-6";
   const isLast = step === STEPS.length - 1;
 
   return (
@@ -362,16 +376,68 @@ export function AdmissionApplyWizard({
               />
             </div>
             <div>
-              <label htmlFor={`${id}-sbd`} className="field-label">Fecha de nacimiento</label>
-              <input id={`${id}-sbd`} name="studentBirthDate" type="date" className="input mt-1 min-h-11 text-sm" />
+              <label htmlFor={`${id}-sbd`} className="field-label">Fecha de nacimiento *</label>
+              <input id={`${id}-sbd`} name="studentBirthDate" type="date" required className="input mt-1 min-h-11 text-sm" />
             </div>
           </div>
 
-          <details className="group rounded-xl border border-line bg-bg-2/40 px-4 py-3">
-            <summary className="cursor-pointer text-sm font-bold text-navy">
-              Salud y colegio anterior <span className="font-normal text-muted">(opcional)</span>
-            </summary>
-            <div className="mt-4 grid gap-4 sm:grid-cols-3">
+          <fieldset className="grid min-w-0 gap-4 rounded-xl border border-line bg-bg-2/40 px-3 py-4 sm:px-4">
+            <legend className="px-1 text-sm font-bold text-navy">
+              Datos para el SIMAT <span className="font-normal text-muted">(registro oficial del Ministerio)</span>
+            </legend>
+            <div className="grid gap-4 sm:grid-cols-3">
+              <div>
+                <label htmlFor={`${id}-sex`} className="field-label">Sexo *</label>
+                <select id={`${id}-sex`} name="studentSex" required defaultValue="" className="input mt-1 min-h-11 text-sm">
+                  <option value="" disabled>Selecciona…</option>
+                  {STUDENT_SEXES.map((v) => (
+                    <option key={v} value={v}>{SEX_LABELS[v]}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor={`${id}-bc`} className="field-label">País de nacimiento *</label>
+                <input id={`${id}-bc`} name="birthCountry" required defaultValue="Colombia" className="input mt-1 min-h-11 text-sm" />
+              </div>
+              <div>
+                <label htmlFor={`${id}-bd`} className="field-label">Departamento de nacimiento</label>
+                <input id={`${id}-bd`} name="birthDepartment" placeholder="Ej. Cundinamarca" className="input mt-1 min-h-11 text-sm" />
+              </div>
+              <div>
+                <label htmlFor={`${id}-bm`} className="field-label">Municipio de nacimiento</label>
+                <input id={`${id}-bm`} name="birthMunicipality" placeholder="Ej. Chía" className="input mt-1 min-h-11 text-sm" />
+              </div>
+              <div>
+                <label htmlFor={`${id}-rm`} className="field-label">Municipio donde vive *</label>
+                <input id={`${id}-rm`} name="residenceMunicipality" required defaultValue="Chía" className="input mt-1 min-h-11 text-sm" />
+              </div>
+              <div>
+                <label htmlFor={`${id}-zone`} className="field-label">Zona *</label>
+                <select id={`${id}-zone`} name="residenceZone" required defaultValue="" className="input mt-1 min-h-11 text-sm">
+                  <option value="" disabled>Selecciona…</option>
+                  {RESIDENCE_ZONES.map((v) => (
+                    <option key={v} value={v}>{ZONE_LABELS[v]}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor={`${id}-str`} className="field-label">Estrato *</label>
+                <select id={`${id}-str`} name="socioeconomicStratum" required defaultValue="" className="input mt-1 min-h-11 text-sm">
+                  <option value="" disabled>Selecciona…</option>
+                  {[1, 2, 3, 4, 5, 6].map((v) => (
+                    <option key={v} value={v}>Estrato {v}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="sm:col-span-2">
+                <label htmlFor={`${id}-sis`} className="field-label">Sisbén IV *</label>
+                <select id={`${id}-sis`} name="sisbenGroup" required defaultValue="" className="input mt-1 min-h-11 text-sm">
+                  <option value="" disabled>Selecciona…</option>
+                  {SISBEN_GROUPS.map((v) => (
+                    <option key={v} value={v}>{SISBEN_LABELS[v]}</option>
+                  ))}
+                </select>
+              </div>
               <div>
                 <label htmlFor={`${id}-eps`} className="field-label">EPS</label>
                 <input id={`${id}-eps`} name="studentEps" placeholder="Sanitas / Sura / Compensar" className="input mt-1 min-h-11 text-sm" />
@@ -385,7 +451,43 @@ export function AdmissionApplyWizard({
                 <input id={`${id}-prev`} name="previousSchool" className="input mt-1 min-h-11 text-sm" />
               </div>
             </div>
-          </details>
+
+            <div className="-mx-1 grid gap-3 rounded-control border border-dashed border-line-2 bg-white/70 p-3 sm:mx-0">
+              <p className="text-xs text-muted">
+                <strong className="text-navy">Datos sensibles (Ley 1581, art. 6).</strong> El SIMAT los solicita para
+                programas de inclusión. Responder es voluntario: puedes elegir «Prefiero no informar». Solo Secretaría los ve.
+              </p>
+              <div className="grid gap-4 sm:grid-cols-3">
+                <div>
+                  <label htmlFor={`${id}-eth`} className="field-label">Grupo étnico</label>
+                  <select id={`${id}-eth`} name="ethnicGroup" required defaultValue="" className="input mt-1 min-h-11 text-sm">
+                    <option value="" disabled>Selecciona…</option>
+                    {ETHNIC_GROUPS.map((v) => (
+                      <option key={v} value={v}>{ETHNIC_LABELS[v]}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor={`${id}-dis`} className="field-label">Discapacidad</label>
+                  <select id={`${id}-dis`} name="disabilityType" required defaultValue="" className="input mt-1 min-h-11 text-sm">
+                    <option value="" disabled>Selecciona…</option>
+                    {DISABILITY_TYPES.map((v) => (
+                      <option key={v} value={v}>{DISABILITY_LABELS[v]}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor={`${id}-vic`} className="field-label">Víctima del conflicto</label>
+                  <select id={`${id}-vic`} name="conflictVictim" required defaultValue="" className="input mt-1 min-h-11 text-sm">
+                    <option value="" disabled>Selecciona…</option>
+                    {VICTIM_OPTIONS.map((v) => (
+                      <option key={v} value={v}>{VICTIM_LABELS[v]}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            </div>
+          </fieldset>
         </section>
 
         {/* Paso 3 · Acudiente */}

@@ -6,7 +6,7 @@ import { db } from "@/db";
 import { sessions, users } from "@/db/schema";
 import { recordAudit, type DbExecutor } from "@/modules/core/audit/service";
 import { CHILD_COOKIE, SESSION_COOKIE, SESSION_TTL_MS } from "./cookies";
-import type { Role } from "./roles";
+import { hasCampusAccess, type Role } from "./roles";
 import { generateToken, hashToken } from "./tokens";
 
 /** Máximo de sesiones simultáneas por usuario; al superarlo se cierran las más antiguas. */
@@ -20,6 +20,8 @@ export interface SessionUser {
   role: Role;
   email: string | null;
   avatarUrl: string | null;
+  /** Ingresó con una contraseña temporal de Secretaría y debe cambiarla. */
+  mustChangePassword?: boolean;
 }
 
 /**
@@ -131,6 +133,7 @@ export const getSession = cache(async (): Promise<{ id: string; user: SessionUse
       email: users.email,
       avatarUrl: users.avatarUrl,
       isActive: users.isActive,
+      mustChangePassword: users.mustChangePassword,
     })
     .from(sessions)
     .innerJoin(users, eq(users.id, sessions.userId))
@@ -138,7 +141,8 @@ export const getSession = cache(async (): Promise<{ id: string; user: SessionUse
     .limit(1);
 
   if (!row) return null;
-  if (row.expiresAt.getTime() <= Date.now() || !row.isActive) {
+  // Las sesiones de acudiente que existían antes del cambio dejan de valer.
+  if (row.expiresAt.getTime() <= Date.now() || !row.isActive || !hasCampusAccess(row.role)) {
     await db.delete(sessions).where(eq(sessions.id, id));
     return null;
   }
@@ -153,6 +157,7 @@ export const getSession = cache(async (): Promise<{ id: string; user: SessionUse
       role: row.role,
       email: row.email,
       avatarUrl: row.avatarUrl,
+      mustChangePassword: row.mustChangePassword,
     },
   };
 });

@@ -17,6 +17,7 @@
 | Emitir boletines masivos, constancias y configurar bloqueo por cartera | Consulta / Vista previa | Control total |
 | Revisar y aprobar Matrículas 2027 y los 8 documentos | Consulta / Aprobación académica | Control total (crea matrícula) |
 | Gestionar Usuarios, Roles, Vínculos familiares y Revocar sesiones | Solo consulta | Control total |
+| Credenciales: aprobar cuentas nuevas, restablecer, imprimir fichas y exportar (`credentials.manage`) | No | Control total |
 | Gestión de Cartera, Recibos y Paz y Salvos | No | Control total |
 | Visor de Auditoría (`audit_logs`) | Eventos académicos/convivencia | Control total |
 | Módulo de Migración SIGA / Moodle y Exportación SIMAT | No | Control total |
@@ -72,9 +73,20 @@ Dividido en 4 pestañas limpias:
   - Datos del aspirante/estudiante, si es `Familia Nueva` o `Renovación`, grado solicitado y consentimiento registrado de **Ley 1581 (Habeas Data)**.
   - **Visor de los 8 documentos obligatorios:** descarga/vista segura mediante endpoint autenticado (nunca URL pública), con botones `Aprobar` o `Solicitar subsanación` (comentario que llega al acudiente para volver a subir solo ese archivo).
   - Validación de comprobante de pago → botón **`Aprobar y Formalizar Matrícula`** que, en una sola transacción:
-    1. Crea o actualiza el `user` estudiante y acudiente + `guardian_links`.
-    2. Crea el registro en `enrollments` asignando grupo y verificando cupo disponible.
+    1. Crea o actualiza el `user` estudiante (usuario `nombre.apellido`, cuenta **por aprobar**) y el acudiente como **contacto sin acceso** + `guardian_links`.
+    2. Crea el registro en `enrollments` asignando un grupo **del grado solicitado** y verificando cupo disponible (al quedar en el grupo queda inscrito en sus cursos del Aula Virtual).
     3. Registra `ENROLLMENT_APPROVED` en `audit_logs`.
+
+### 5.1 `/admin/credenciales` — Credenciales de acceso (estudiantes y docentes)
+
+- **Una sola cuenta por estudiante.** Los acudientes no tienen cuenta propia: la familia entra con el usuario del estudiante y paga matrícula y pensiones en el portal público. No se generan ni exportan usuarios de acudiente.
+- **Usuario:** primer nombre + primer apellido, en minúsculas, sin tildes, `ñ → n`, partículas unidas (`De la Torre → delatorre`); si ya existe se agrega `2`, `3`… (`src/modules/core/credentials/username.ts`). En `/login` se puede entrar con usuario, documento o correo.
+- **Flujo y estados:** `Por aprobar` (creada al matricular, sin contraseña utilizable) → Secretaría pulsa **Aprobar acceso** (individual o en lote con los filtros) → `Pendiente de entregar` (se emite la contraseña temporal) → `Entregada` (al imprimir las fichas o exportar) → `Ya ingresó` (primer ingreso). `Sin credenciales` para cuentas antiguas: **Generar credenciales** asigna usuario y, solo a quien nunca ha ingresado, contraseña temporal.
+- **Contraseña temporal:** `Palabra-Palabra-0000` (200 palabras sin tildes, `crypto.randomInt`), cumple la política de contraseñas; el Campus obliga a cambiarla en `/cambiar-clave` al primer ingreso. **Restablecer** emite una nueva y cierra las sesiones abiertas.
+- **Almacenamiento (decisión de seguridad):** `users.password_hash` guarda solo el hash scrypt. La contraseña temporal se guarda además **cifrada** (AES-256-GCM, clave derivada con HKDF de `CREDENTIALS_ENCRYPTION_KEY`, ligada al id de la cuenta) en `user_credentials.temp_password_enc`, únicamente para reimprimir fichas y exportar. Se borra al cambiarla en el primer ingreso, al recuperar la contraseña o si Secretaría la reemplaza desde Usuarios. En producción, sin `CREDENTIALS_ENCRYPTION_KEY` la emisión se detiene con error (no hay llave por defecto).
+- **Filtros:** año, nivel (Preescolar / Primaria / Bachillerato), grado/grupo, estado y búsqueda (nombre, usuario o documento). Paginado en servidor (50 por página).
+- **Exportaciones:** fichas imprimibles por curso (`/admin/credenciales/fichas`, una hoja por grupo, con nombre, grado, usuario, contraseña temporal y enlace de ingreso) y listados CSV (`;` + BOM, celdas neutralizadas contra fórmulas) o Excel con una hoja por grupo (`/api/admin/credenciales?formato=csv|xlsx`). Cada apertura o descarga registra `CREDENTIALS_EXPORTED` con el alcance, el número de filas y las cuentas incluidas; las respuestas van con `Cache-Control: private, no-store`.
+- **Auditoría:** `CREDENTIALS_ISSUED` (aprobación o emisión en lote), `CREDENTIALS_RESET`, `CREDENTIALS_EXPORTED`, `PASSWORD_CHANGED_FIRST_LOGIN`.
 
 ---
 
