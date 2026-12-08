@@ -1,0 +1,17 @@
+/* Símbolo «Campus Digital»: estrella que orbita el portátil. Misma animación que el sitio web (Sticker.astro, name="campus"). */
+.campus-mark { flex: none; display: block; overflow: visible; }
+.campus-mark .cm-spin, .campus-mark .cm-unspin { transform-origin: 0 0; }
+.campus-mark .cm-spin { animation: cm-spin 6s linear infinite; }
+.campus-mark .cm-unspin { animation: cm-spin 6s linear infinite reverse; }
+.campus-mark .cm-star { transform-box: fill-box; transform-origin: center; animation: cm-depth 6s linear infinite; }
+@keyframes cm-spin { to { transform: rotate(360deg); } }
+/* Profundidad: delante (abajo) crece; detrás de la pantalla (arriba) se achica y se atenúa. */
+@keyframes cm-depth {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  25% { transform: scale(1.2); opacity: 1; }
+  50% { transform: scale(1); opacity: 1; }
+  62%, 88% { transform: scale(0.72); opacity: 0.3; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .campus-mark .cm-spin, .campus-mark .cm-unspin, .campus-mark .cm-star { animation: none; }
+}
