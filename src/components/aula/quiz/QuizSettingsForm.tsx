@@ -317,16 +317,45 @@ export function QuizSettingsForm({ courseAssignmentId, data }: { courseAssignmen
           <Toggle
             name="examMode"
             label="Modo examen"
-            hint="Pantalla completa y registro de salidas de la pestaña."
+            hint="Permite fijar un máximo de salidas: al superarlo el examen se envía solo."
             defaultChecked={quiz.settings.examMode}
           />
           <Toggle
-            name="allowReadAloud"
-            label="Lectura en voz alta"
-            hint="Botón «Escuchar» con la voz del dispositivo (apoya a primaria y PIAR)."
-            defaultChecked={quiz.settings.allowReadAloud}
+            name="lockNavigation"
+            label="Sin regresar a preguntas anteriores"
+            hint="Una pregunta a la vez: evita volver a cambiar respuestas ya vistas."
+            defaultChecked={quiz.settings.lockNavigation}
           />
         </div>
+        <label className="grid max-w-md gap-1">
+          <span className="text-xs font-bold text-navy">Salidas permitidas en modo examen</span>
+          <select name="maxFocusLosses" defaultValue={String(quiz.settings.maxFocusLosses ?? 0)} className="input min-h-10">
+            <option value="0">Sin límite (solo se registran)</option>
+            {[1, 2, 3, 4, 5].map((n) => (
+              <option key={n} value={n}>
+                {n === 1 ? "1 salida: a la primera se envía" : `${n} salidas y se envía solo`}
+              </option>
+            ))}
+          </select>
+          <span className="text-xs text-muted">
+            Siempre: pantalla completa, copiar/pegar bloqueado, marca de agua con el nombre del estudiante y registro de salidas.
+          </span>
+        </label>
+        <label className="grid max-w-md gap-1">
+          <span className="text-xs font-bold text-navy">Tiempo por pregunta (anti fotos e IA)</span>
+          <select name="secondsPerQuestion" defaultValue={String(quiz.settings.secondsPerQuestion ?? 0)} className="input min-h-10">
+            <option value="0">Sin límite por pregunta</option>
+            {[20, 30, 45, 60, 90, 120, 180, 300].map((n) => (
+              <option key={n} value={n}>
+                {n < 60 ? `${n} segundos` : `${n / 60} ${n === 60 ? "minuto" : "minutos"}`} por pregunta
+              </option>
+            ))}
+          </select>
+          <span className="text-xs text-muted">
+            Al acabarse el tiempo pasa sola a la siguiente y no se puede regresar. Deja poco margen para fotografiar la
+            pregunta y consultarla en otra app o con una IA.
+          </span>
+        </label>
         <fieldset className="grid gap-2">
           <legend className="mb-1 text-xs font-bold text-navy">¿Qué ve el estudiante al terminar?</legend>
           <div className="grid gap-2 sm:grid-cols-3">

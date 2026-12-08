@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import {
   ADMISSION_DOCUMENTS,
   calculateAdmissionFees,
+  ESSENTIAL_ADMISSION_DOC_KEYS,
   generateTrackingCode,
 } from "./catalog";
 import {
@@ -18,6 +19,15 @@ describe("Fase 4 · Matrículas 2027: calculadora de costos y bitácora de 8 doc
   it("define exactamente los 8 documentos oficiales de admisión sin claves duplicadas", () => {
     assert.equal(ADMISSION_DOCUMENTS.length, 8);
     assert.equal(new Set(ADMISSION_DOCUMENTS.map((d) => d.key)).size, 8);
+  });
+
+  it("solo exige al radicar los documentos de identidad (el resto: después o en físico)", () => {
+    assert.deepEqual([...ESSENTIAL_ADMISSION_DOC_KEYS].sort(), ["documento_acudiente", "registro_civil"]);
+    for (const key of ESSENTIAL_ADMISSION_DOC_KEYS) {
+      const spec = ADMISSION_DOCUMENTS.find((d) => d.key === key);
+      // Un documento esencial aplica a todos los niveles.
+      assert.deepEqual([...(spec?.requiredFor ?? [])].sort(), ["BACHILLERATO", "PREESCOLAR", "PRIMARIA"]);
+    }
   });
 
   it("calcula costos y descuentos transparentes por nivel (Pronto Pago 10% + Hermanos 8%)", () => {

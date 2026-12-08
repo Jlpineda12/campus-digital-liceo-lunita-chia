@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { BadgeGrid } from "@/components/aula/BadgeGrid";
+import { SubjectEmblemShelf } from "@/components/aula/SubjectEmblems";
 import { LunitaMark } from "@/components/brand/LunitaMark";
 import { TactileCard } from "@/components/ui/TactileCard";
 import {
@@ -13,6 +14,7 @@ import { resolveSelectedChildId } from "@/modules/core/auth/policies";
 import { stageForLevel } from "@/modules/core/dashboard/stage";
 import { evaluateBadges, nextBadge } from "@/modules/aula/badges";
 import { getBadgeStats } from "@/modules/aula/badges-queries";
+import { getGroupSubjectEmblems } from "@/modules/aula/subject-emblems-queries";
 import { getScaleForYear } from "@/modules/siga/siee-grades/queries";
 
 export const metadata: Metadata = { title: "Insignias · Órbita Virtual" };
@@ -47,13 +49,21 @@ export default async function InsigniasPage() {
     return <TactileCard className="text-center text-muted">Sin matrícula activa en el año lectivo actual.</TactileCard>;
   }
 
-  const stats = await getBadgeStats({
-    enrollmentId: placement.enrollmentId,
-    studentId,
-    groupId: placement.groupId,
-    academicYearId: context.year.id,
-    superiorFrom: scale.superiorFrom,
-  });
+  const [stats, subjectEmblems] = await Promise.all([
+    getBadgeStats({
+      enrollmentId: placement.enrollmentId,
+      studentId,
+      groupId: placement.groupId,
+      academicYearId: context.year.id,
+      superiorFrom: scale.superiorFrom,
+    }),
+    getGroupSubjectEmblems({
+      enrollmentId: placement.enrollmentId,
+      groupId: placement.groupId,
+      academicYearId: context.year.id,
+      superiorFrom: scale.superiorFrom,
+    }),
+  ]);
   const badges = evaluateBadges(stats);
   const earned = badges.filter((b) => b.earned).length;
   const next = nextBadge(badges);
@@ -88,6 +98,8 @@ export default async function InsigniasPage() {
       )}
 
       <BadgeGrid badges={badges} />
+
+      <SubjectEmblemShelf sets={subjectEmblems} />
     </div>
   );
 }

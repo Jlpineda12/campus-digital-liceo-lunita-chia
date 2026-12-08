@@ -2,9 +2,10 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { detectAllowedMagicBytes, type AllowedMime } from "./magic-bytes";
+import { describeAllowedMimes, detectAllowedMagicBytes, type AllowedMime } from "./magic-bytes";
 
 export { detectAllowedMagicBytes, type AllowedMime };
+export { AUDIO_MIMES, IMAGE_MIMES, OFFICE_MIMES } from "./magic-bytes";
 
 /**
  * Almacenamiento privado en disco (fuera de `public/`) con validación estricta
@@ -14,14 +15,26 @@ export { detectAllowedMagicBytes, type AllowedMime };
 export const MAX_RESOURCE_PDF_BYTES = 10 * 1024 * 1024; // 10 MB para guías docentes
 export const MAX_SUBMISSION_FILE_BYTES = 5 * 1024 * 1024; // 5 MB para entregas de estudiantes
 export const MAX_IMAGE_FILE_BYTES = 4 * 1024 * 1024; // 4 MB para banners de cursos e imágenes de quices
+export const MAX_RESOURCE_IMAGE_BYTES = 8 * 1024 * 1024; // 8 MB por foto del material (celulares)
+export const MAX_OFFICE_FILE_BYTES = 15 * 1024 * 1024; // 15 MB para Word, Excel y PowerPoint
+export const MAX_AUDIO_FILE_BYTES = 8 * 1024 * 1024; // 8 MB (≈ 8 min en MP3 de 128 kbps)
+export const MAX_RESOURCE_IMAGES_PER_UPLOAD = 12;
 
-export type AulaStorageFolder = "resources" | "submissions" | "banners" | "quiz-images";
+export type AulaStorageFolder = "resources" | "submissions" | "banners" | "quiz-images" | "quiz-audio";
 
 const EXT_BY_MIME: Record<AllowedMime, string> = {
   "application/pdf": "pdf",
   "image/png": "png",
   "image/jpeg": "jpg",
   "image/webp": "webp",
+  "audio/mpeg": "mp3",
+  "audio/mp4": "m4a",
+  "audio/ogg": "ogg",
+  "audio/wav": "wav",
+  "audio/webm": "webm",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx",
 };
 
 const MIME_BY_EXT: Record<string, AllowedMime> = {
@@ -30,6 +43,14 @@ const MIME_BY_EXT: Record<string, AllowedMime> = {
   jpg: "image/jpeg",
   jpeg: "image/jpeg",
   webp: "image/webp",
+  mp3: "audio/mpeg",
+  m4a: "audio/mp4",
+  ogg: "audio/ogg",
+  wav: "audio/wav",
+  webm: "audio/webm",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
 };
 
 function getStorageRoot(): string {
@@ -41,7 +62,7 @@ function getStorageRoot(): string {
 
 function resolveSafeKeyPath(storageKey: string): string {
   // Solo permite llaves seguras dentro de `aula/<folder>/<uuid>.<ext>`.
-  if (!/^aula\/(resources|submissions|banners|quiz-images)\/[0-9a-f-]{36}\.(pdf|png|jpg|webp)$/i.test(storageKey)) {
+  if (!/^aula\/(resources|submissions|banners|quiz-images|quiz-audio)\/[0-9a-f-]{36}\.(pdf|png|jpg|webp|mp3|m4a|ogg|wav|webm|docx|xlsx|pptx)$/i.test(storageKey)) {
     throw new Error("Llave de almacenamiento inválida.");
   }
   const root = getStorageRoot();
@@ -68,13 +89,7 @@ export async function savePrivateAulaFile(options: {
   const buffer = Buffer.from(await file.arrayBuffer());
   const detected = detectAllowedMagicBytes(buffer);
   if (!detected || !allowedMimes.includes(detected)) {
-    const label =
-      allowedMimes.length === 1 && allowedMimes[0] === "application/pdf"
-        ? "Solo se permiten documentos PDF válidos."
-        : !allowedMimes.includes("application/pdf")
-          ? "Solo se permiten imágenes PNG, JPG o WebP válidas."
-          : "Solo se permiten archivos PDF o imágenes (PNG, JPG, WebP) válidas.";
-    return { ok: false, message: label };
+    return { ok: false, message: describeAllowedMimes(allowedMimes) };
   }
 
   const ext = EXT_BY_MIME[detected];
@@ -96,7 +111,8 @@ export async function readPrivateAulaFile(storageKey: string): Promise<{
     const fullPath = resolveSafeKeyPath(storageKey);
     const buffer = await readFile(/* turbopackIgnore: true */ fullPath);
     const ext = path.extname(storageKey).slice(1).toLowerCase();
-    const mime = MIME_BY_EXT[ext] ?? "application/pdf";
+    const mime = MIME_BY_EXT[ext];
+    if (!mime) return null;
     return { buffer, mime, ext };
   } catch {
     return null;

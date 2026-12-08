@@ -24,6 +24,29 @@ import { DIMENSION_LABELS, type SieeDimension } from "@/modules/siga/siee-grades
 
 const INITIAL: AulaActionState = { status: "idle" };
 
+type ResourceKind = "PDF" | "IMAGE" | "FILE" | "RICH_TEXT" | "LINK" | "VIDEO";
+
+/** Archivos que el docente puede subir según el tipo de material (validados también en servidor por magic bytes). */
+const UPLOADS: Partial<Record<ResourceKind, { accept: string; label: string; multiple?: boolean; note: string }>> = {
+  PDF: {
+    accept: "application/pdf,.pdf",
+    label: "Seleccionar documento PDF (almacenamiento privado seguro · máx. 10 MB)",
+    note: "Nota breve opcional sobre el PDF (ej. Leer páginas 1 a 4 antes del jueves)…",
+  },
+  IMAGE: {
+    accept: "image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp",
+    label: "Seleccionar imágenes PNG, JPG o WebP (hasta 12 · máx. 8 MB cada una)",
+    multiple: true,
+    note: "Descripción breve de las imágenes para quien no puede verlas (texto alternativo)…",
+  },
+  FILE: {
+    accept:
+      ".docx,.xlsx,.pptx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    label: "Seleccionar documento Word, Excel o PowerPoint (.docx, .xlsx, .pptx · máx. 15 MB, sin macros)",
+    note: "Nota breve opcional sobre el documento…",
+  },
+};
+
 /**
  * Controles plegables para que el docente construya su curso en Órbita Virtual:
  * Unidades, Guías PDF / Lecturas / Videos, Tareas y Cuestionarios autocalificables.
@@ -40,7 +63,7 @@ export function CourseBuilderControls({
   availableDimensions: Array<{ dimension: SieeDimension; availableWeight: number }>;
 }) {
   const [panel, setPanel] = useState<"none" | "unit" | "resource" | "activity" | "quiz">("none");
-  const [resourceType, setResourceType] = useState<"PDF" | "RICH_TEXT" | "LINK" | "VIDEO">("PDF");
+  const [resourceType, setResourceType] = useState<ResourceKind>("PDF");
   const [syncSiga, setSyncSiga] = useState(true);
   const [selectedDim, setSelectedDim] = useState<SieeDimension>(
     availableDimensions[0]?.dimension ?? "HACER",
@@ -73,7 +96,7 @@ export function CourseBuilderControls({
               onClick={() => setPanel((p) => (p === "resource" ? "none" : "resource"))}
               className={pillButtonClass({ variant: panel === "resource" ? "navy" : "outline", size: "sm" })}
             >
-              <BookOpen aria-hidden /> Subir PDF / recurso
+              <BookOpen aria-hidden /> Subir material
             </button>
             <button
               type="button"
@@ -158,7 +181,7 @@ export function CourseBuilderControls({
       {panel === "resource" && units.length > 0 && (
         <section aria-label="Subir PDF o recurso" className="card grid gap-4 border-cobalt/25 bg-white">
           <div className="flex items-center justify-between border-b border-line pb-2.5">
-            <h2 className="text-sm font-bold text-navy">Subir guía PDF o material de estudio</h2>
+            <h2 className="text-sm font-bold text-navy">Subir PDF, imágenes, documentos o material de estudio</h2>
             <button
               type="button"
               onClick={() => setPanel("none")}
@@ -190,10 +213,12 @@ export function CourseBuilderControls({
                   id={`${id}-rtype`}
                   name="type"
                   value={resourceType}
-                  onChange={(e) => setResourceType(e.target.value as "PDF" | "RICH_TEXT" | "LINK" | "VIDEO")}
+                  onChange={(e) => setResourceType(e.target.value as ResourceKind)}
                   className="input min-h-10 text-sm font-semibold"
                 >
                   <option value="PDF">Archivo PDF (guía, taller o presentación · máx. 10 MB)</option>
+                  <option value="IMAGE">Imágenes (galería · hasta 12, máx. 8 MB c/u)</option>
+                  <option value="FILE">Documento Word, Excel o PowerPoint (máx. 15 MB)</option>
                   <option value="RICH_TEXT">Lectura escrita en plataforma</option>
                   <option value="VIDEO">Video educativo (enlace https)</option>
                   <option value="LINK">Enlace externo / simulación (https)</option>
@@ -216,23 +241,25 @@ export function CourseBuilderControls({
               />
             </div>
 
-            {resourceType === "PDF" ? (
-              <div className="grid gap-2">
+            {UPLOADS[resourceType] ? (
+              <div className="grid gap-2" key={resourceType}>
                 <label htmlFor={`${id}-rfile`} className="field-label">
-                  Seleccionar documento PDF (almacenamiento privado seguro · máx. 10 MB)
+                  {UPLOADS[resourceType].label}
                 </label>
                 <input
                   id={`${id}-rfile`}
                   name="file"
                   type="file"
                   required
-                  accept="application/pdf,.pdf"
+                  multiple={UPLOADS[resourceType].multiple}
+                  accept={UPLOADS[resourceType].accept}
                   className="input min-h-11 py-2 text-sm font-medium file:mr-3 file:rounded-md file:border-0 file:bg-cloud file:px-3 file:py-1 file:text-xs file:font-bold file:text-navy"
                 />
                 <input
                   name="contentTextOrUrl"
                   maxLength={300}
-                  placeholder="Nota breve opcional sobre el PDF (ej. Leer páginas 1 a 4 antes del jueves)…"
+                  aria-label={resourceType === "IMAGE" ? "Descripción de las imágenes" : "Nota sobre el archivo"}
+                  placeholder={UPLOADS[resourceType].note}
                   className="input min-h-9 text-xs font-normal"
                 />
               </div>

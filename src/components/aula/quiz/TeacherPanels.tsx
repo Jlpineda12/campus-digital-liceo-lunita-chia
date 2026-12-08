@@ -12,6 +12,8 @@ import { deleteBankItemAction, importBankItemsAction } from "@/modules/aula/quiz
 import { countWords, GRADE_POLICY_LABELS, plainPrompt, QUESTION_TYPE_LABELS } from "@/modules/aula/quizzes/engine";
 import type { BankItemView, PendingReview, TeacherQuizData } from "@/modules/aula/quizzes/queries";
 import { gradeQuizAttemptAction, setAccommodationAction } from "@/modules/aula/quizzes/review-actions";
+import { mathToPlain } from "@/modules/aula/quizzes/math";
+import { MathText } from "./MathText";
 
 const INITIAL: AulaActionState = { status: "idle" };
 
@@ -181,7 +183,7 @@ export function BankPicker({
                   className="mt-1 size-4 shrink-0 accent-cobalt"
                 />
                 <span className="min-w-0 flex-1">
-                  <span className="block text-sm font-bold text-navy">{plainPrompt(it.prompt)}</span>
+                  <span className="block text-sm font-bold text-navy"><MathText text={plainPrompt(it.prompt)} /></span>
                   <span className="mt-0.5 block truncate text-xs text-green-solid">✓ {it.answerSummary}</span>
                 </span>
               </label>
@@ -252,7 +254,7 @@ function ReviewCard({ courseAssignmentId, review }: { courseAssignmentId: string
         const words = countWords(item.answer);
         return (
           <div key={item.questionId} className="grid gap-2 rounded-control border border-line p-3">
-            <p className="text-sm font-bold text-navy">{plainPrompt(item.prompt)}</p>
+            <p className="text-sm font-bold text-navy"><MathText text={plainPrompt(item.prompt)} /></p>
             {item.guide && (
               <p className="rounded-control bg-cloud/70 px-3 py-1.5 text-xs text-navy">
                 <strong>Tu guía:</strong> {item.guide}
@@ -361,7 +363,7 @@ export function ResultsPanel({ data }: { data: TeacherQuizData }) {
                 Intentos
               </th>
               <th scope="col" className="px-3 py-2.5">
-                Salidas de pestaña
+                Integridad (salidas)
               </th>
               <th scope="col" className="px-3 py-2.5">
                 Estado
@@ -374,6 +376,8 @@ export function ResultsPanel({ data }: { data: TeacherQuizData }) {
           <tbody>
             {roster.map((r) => {
               const focus = r.attempts.reduce((s, a) => s + a.focusLossCount, 0);
+              const blocked = r.attempts.reduce((s, a) => s + a.blockedActionsCount, 0);
+              const autoClosed = r.attempts.some((a) => a.closedReason === "FOCUS_LIMIT");
               const review = r.attempts.some((a) => a.needsReview);
               return (
                 <tr key={r.enrollmentId} className="border-t border-line">
@@ -391,7 +395,16 @@ export function ResultsPanel({ data }: { data: TeacherQuizData }) {
                       .map((a) => (a.finalScore !== null ? a.finalScore.toFixed(1) : "…"))
                       .join(" · ") || "—"}
                   </td>
-                  <td className={`px-3 py-2.5 tabular-nums ${focus >= 3 ? "font-bold text-orange-solid" : "text-muted"}`}>{focus || "—"}</td>
+                  <td className={`px-3 py-2.5 tabular-nums ${focus >= 3 || autoClosed ? "font-bold text-orange-solid" : "text-muted"}`}>
+                    <span className="sr-only">Salidas: </span>
+                    {focus || "—"}
+                    {blocked > 0 && (
+                      <span className="ml-1.5 text-xs font-semibold text-muted" title="Intentos de copiar, pegar o imprimir bloqueados">
+                        · {blocked} bloq.
+                      </span>
+                    )}
+                    {autoClosed && <span className="block text-xs font-bold">Enviado por salidas</span>}
+                  </td>
                   <td className="px-3 py-2.5">
                     {r.inProgress ? (
                       <Chip tone="blue">Presentando</Chip>
@@ -454,7 +467,7 @@ export function ItemAnalysisPanel({ data }: { data: TeacherQuizData }) {
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <p className="min-w-0 flex-1 text-sm font-bold text-navy">
                   <span className="mr-2 text-muted tabular-nums">{i + 1}.</span>
-                  {plainPrompt(q.prompt)}
+                  <MathText text={plainPrompt(q.prompt)} />
                 </p>
                 <span className={`rounded-pill px-2.5 py-0.5 text-xs font-bold ${VERDICT_CLS[meta.tone]}`} title={meta.hint}>
                   {meta.label}
@@ -480,7 +493,7 @@ export function ItemAnalysisPanel({ data }: { data: TeacherQuizData }) {
                           <li key={o.id} className="grid grid-cols-[minmax(0,1fr)_6rem_2.5rem] items-center gap-2">
                             <span className={`truncate ${correctIds.has(o.id) ? "font-bold text-green-solid" : "text-ink-2"}`}>
                               {correctIds.has(o.id) ? "✓ " : ""}
-                              {o.label}
+                              <MathText text={o.label} />
                             </span>
                             <span className="h-1.5 overflow-hidden rounded-full bg-line" aria-hidden>
                               <span
@@ -497,7 +510,7 @@ export function ItemAnalysisPanel({ data }: { data: TeacherQuizData }) {
                   <p className="text-xs text-muted">
                     {a.n} {a.n === 1 ? "respuesta" : "respuestas"}
                     {a.discrimination !== null ? ` · discriminación ${a.discrimination.toFixed(2)}` : ""}
-                    {distractor ? ` · distractor más elegido: «${distractor}»` : ""}
+                    {distractor ? ` · distractor más elegido: «${mathToPlain(distractor)}»` : ""}
                     {a.topWrongText ? ` · error más común: «${a.topWrongText}»` : ""}
                   </p>
                   <p className="text-xs text-navy">{meta.hint}</p>

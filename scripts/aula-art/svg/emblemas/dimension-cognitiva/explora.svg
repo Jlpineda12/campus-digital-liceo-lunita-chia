@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+<title>Dimensión Cognitiva · Ojos curiosos</title>
+<defs><filter id="rough" filterUnits="userSpaceOnUse" x="-20" y="-20" width="296" height="296"><feTurbulence type="fractalNoise" baseFrequency="0.04" numOctaves="2" seed="7"/><feDisplacementMap in="SourceGraphic" scale="3" xChannelSelector="R" yChannelSelector="G"/></filter></defs>
+<g filter="url(#rough)"><circle cx="128" cy="128" r="108" fill="#FF9F43" stroke="#2B2540" stroke-width="5" stroke-linejoin="round"/>
+<circle cx="128" cy="128" r="92" fill="none" stroke="#FFFFFF" stroke-width="4" stroke-dasharray="2 11" stroke-linecap="round"/>
+<circle cx="128" cy="128" r="74" fill="#FFFFFF" stroke="#2B2540" stroke-width="5" stroke-linejoin="round"/>
+<g transform="translate(128.0 128.0) rotate(-5.6) scale(1.220) translate(-50 -50)" stroke="#2B2540" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <path d="M6 50 C26 20 74 20 94 50 C74 80 26 80 6 50 Z" fill="#FFFFFF"/>
+    <circle cx="50" cy="50" r="18" fill="#5BC0EB"/><circle cx="50" cy="50" r="8" fill="#2B2540"/>
+    <circle cx="45" cy="45" r="3" fill="#FFFFFF" stroke="none"/>
+    <path d="M20 26 L14 18 M36 18 L33 9 M50 16 V7 M64 18 L67 9 M80 26 L86 18" fill="none"/></g>
+<g transform="translate(34 40) scale(0.650) translate(-20 -20)" stroke="#2B2540" stroke-width="3.4" stroke-linejoin="round"><path d="M20 4 C21 14 26 19 36 20 C26 21 21 26 20 36 C19 26 14 21 4 20 C14 19 19 14 20 4 Z" fill="#FFD23F"/></g></g>
+</svg>

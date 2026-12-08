@@ -22,7 +22,8 @@ import { enrollments } from "./siga";
  * Reemplazo moderno de Moodle integrado transaccionalmente a las columnas SIEE de SIGA.
  */
 
-export const RESOURCE_TYPES = ["PDF", "VIDEO", "LINK", "RICH_TEXT"] as const;
+/** IMAGE = galería de imágenes; FILE = documento de oficina (Word, Excel, PowerPoint). */
+export const RESOURCE_TYPES = ["PDF", "VIDEO", "LINK", "RICH_TEXT", "IMAGE", "FILE"] as const;
 export const ACTIVITY_TYPES = ["ASSIGNMENT", "QUIZ", "FORUM"] as const;
 export const QUESTION_TYPES = [
   "SINGLE_CHOICE",
@@ -36,6 +37,7 @@ export const QUESTION_TYPES = [
   "ESSAY",
 ] as const;
 export type QuestionType = (typeof QUESTION_TYPES)[number];
+export type ResourceType = (typeof RESOURCE_TYPES)[number];
 /** Nivel de dificultad declarado por el docente (se contrasta con el análisis real de la pregunta). */
 export const QUESTION_DIFFICULTIES = ["BASICO", "MEDIO", "ALTO"] as const;
 export type QuestionDifficulty = (typeof QUESTION_DIFFICULTIES)[number];
@@ -175,6 +177,10 @@ export const quizQuestions = pgTable(
     imageStorageKey: text("image_storage_key"),
     /** Descripción o pie de imagen accesible para la figura del ejercicio. */
     imageAlt: text("image_alt").notNull().default(""),
+    /** Audio privado opcional (listening de inglés, dictados). */
+    audioStorageKey: text("audio_storage_key"),
+    /** Veces que el estudiante puede reproducir el audio (0 = sin límite). */
+    audioMaxPlays: smallint("audio_max_plays").notNull().default(0),
     optionsJson: jsonb("options_json").notNull(),
     correctAnswerJson: jsonb("correct_answer_json").notNull(),
     points: numeric("points", { precision: 4, scale: 1, mode: "number" }).notNull().default(1.0),
@@ -210,6 +216,10 @@ export const questionBankItems = pgTable(
     promptSanitized: text("prompt_sanitized").notNull(),
     imageStorageKey: text("image_storage_key"),
     imageAlt: text("image_alt").notNull().default(""),
+    /** Audio privado opcional (listening de inglés, dictados). */
+    audioStorageKey: text("audio_storage_key"),
+    /** Veces que el estudiante puede reproducir el audio (0 = sin límite). */
+    audioMaxPlays: smallint("audio_max_plays").notNull().default(0),
     optionsJson: jsonb("options_json").notNull(),
     correctAnswerJson: jsonb("correct_answer_json").notNull(),
     points: numeric("points", { precision: 4, scale: 1, mode: "number" }).notNull().default(1.0),
@@ -241,11 +251,25 @@ export const quizSettings = pgTable(
     reviewMode: quizReviewMode("review_mode").notNull().default("IMMEDIATE"),
     /** Modo examen: pantalla completa y registro informativo de salidas de la pestaña. */
     examMode: boolean("exam_mode").notNull().default(false),
+    /** Obsoleto: la lectura en voz alta se retiró del reproductor. Se conserva la columna. */
     allowReadAloud: boolean("allow_read_aloud").notNull().default(true),
+    /** Una pregunta a la vez sin poder regresar a las anteriores. */
+    lockNavigation: boolean("lock_navigation").notNull().default(false),
+    /** Modo examen: salidas de pantalla completa/pestaña tras las cuales se envía solo (nulo = sin límite). */
+    maxFocusLosses: smallint("max_focus_losses"),
+    /** Segundos por pregunta (nulo = sin límite). Pasa sola a la siguiente y no permite regresar. */
+    secondsPerQuestion: smallint("seconds_per_question"),
     gradePolicy: quizGradePolicy("grade_policy").notNull().default("BEST"),
     updatedAt: timestamptz("updated_at").notNull().defaultNow(),
   },
-  (t) => [check("quiz_settings_draw_count_ck", sql`${t.drawCount} is null or ${t.drawCount} between 1 and 200`)],
+  (t) => [
+    check("quiz_settings_draw_count_ck", sql`${t.drawCount} is null or ${t.drawCount} between 1 and 200`),
+    check("quiz_settings_max_focus_ck", sql`${t.maxFocusLosses} is null or ${t.maxFocusLosses} between 1 and 20`),
+    check(
+      "quiz_settings_seconds_per_question_ck",
+      sql`${t.secondsPerQuestion} is null or ${t.secondsPerQuestion} between 10 and 600`,
+    ),
+  ],
 );
 
 /**
@@ -296,6 +320,8 @@ export const quizAttempts = pgTable(
     lastSavedAt: timestamptz("last_saved_at"),
     /** Veces que salió de la pestaña en modo examen (informativo, no penaliza). */
     focusLossCount: smallint("focus_loss_count").notNull().default(0),
+    /** Intentos de copiar, pegar, imprimir o abrir el menú contextual durante el intento. */
+    blockedActionsCount: smallint("blocked_actions_count").notNull().default(0),
     /** Tiene preguntas abiertas (ensayo) pendientes de calificar por el docente. */
     needsReview: boolean("needs_review").notNull().default(false),
     /** Puntos y comentario del docente por pregunta abierta: { [questionId]: { points, comment } }. */

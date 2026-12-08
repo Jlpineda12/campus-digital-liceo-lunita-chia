@@ -103,7 +103,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
 
   { key: "structure", label: "Estructura académica", short: "Estructura", href: "/admin/estructura", icon: "structure", section: "admin", phase: 2, roles: ["COORDINATOR", "ADMIN"], keywords: "años periodos grados grupos asignaturas" },
   { key: "users", label: "Usuarios y roles", short: "Usuarios", href: "/admin/usuarios", icon: "users", section: "admin", phase: 2, roles: ["ADMIN"], keywords: "estudiantes docentes acudientes" },
-  { key: "enrollment", label: "Matrículas 2027", short: "Solicitudes", href: "/admin/matriculas", icon: "enrollment", section: "admin", phase: 4, roles: ["COORDINATOR", "ADMIN"], keywords: "admisiones documentos solicitudes formalizar" },
+  { key: "enrollment", label: "Matrículas 2027", short: "Solicitudes", href: "/admin/matriculas", icon: "enrollment", section: "admin", phase: 4, roles: ["ADMIN"], keywords: "admisiones documentos solicitudes formalizar" },
   { key: "credentials", label: "Credenciales", short: "Credenciales", href: "/admin/credenciales", icon: "credentials", section: "admin", phase: 4, roles: ["ADMIN"], keywords: "usuario contraseña clave fichas imprimir exportar inicio de año estudiantes docentes acceso" },
   { key: "admissionPayments", label: "Pagos de matrícula", short: "Pagos", href: "/admin/matriculas/pagos", icon: "admissionPayments", section: "admin", phase: 4, roles: ["ADMIN"], keywords: "recaudo tesorería pensiones verificar soporte comprobante" },
   { key: "pensions", label: "Cobro mensual de pensiones", short: "Pensiones", href: "/admin/matriculas/pensiones", icon: "pensions", section: "admin", phase: 4, roles: ["ADMIN"], keywords: "cobro mes recordatorio whatsapp mora vencidas recaudo" },
@@ -165,7 +165,6 @@ export const DESTINATIONS: Record<Role, readonly NavDestinationDef[]> = {
       ],
     },
     { key: "estructura", label: "Estructura", icon: "structure", items: ["structure"] },
-    { key: "matriculas", label: "Matrículas", icon: "enrollment", items: ["enrollment"] },
   ],
   ADMIN: [
     { key: "resumen", label: "Resumen", icon: "home", items: ["dashboard", "agenda", "mailLog"] },

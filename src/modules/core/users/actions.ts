@@ -9,7 +9,7 @@ import { discardStoredTemporaryPassword } from "@/modules/core/credentials/servi
 import { requirePermission } from "@/modules/core/auth/guards";
 import { hashPassword } from "@/modules/core/auth/password";
 import { validateNewPassword } from "@/modules/core/auth/password-policy";
-import { ROLE_META, type Role } from "@/modules/core/auth/roles";
+import { hasCampusAccess, ROLE_META, type Role } from "@/modules/core/auth/roles";
 import { formText } from "@/modules/core/auth/schemas";
 import { getRequestMeta, revokeAllUserSessions } from "@/modules/core/auth/session";
 import {
@@ -364,11 +364,16 @@ export async function adminResetPasswordAction(
       email: users.email,
       firstName: users.firstName,
       lastName: users.lastName,
+      role: users.role,
     })
     .from(users)
     .where(eq(users.id, parsed.data.userId))
     .limit(1);
   if (!target) return { status: "error", message: "La cuenta no existe." };
+  // Los acudientes son contactos de la familia: no tienen acceso ni contraseña propia.
+  if (!hasCampusAccess(target.role)) {
+    return { status: "error", message: "Los acudientes no tienen cuenta: la familia entra con el usuario del estudiante." };
+  }
 
   const problems = validateNewPassword(parsed.data.newPassword, target);
   if (problems.length > 0) return { status: "error", message: problems[0] };

@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, eq, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   activities,
@@ -36,6 +36,8 @@ export interface StoredQuestion extends GradableQuestion {
   prompt: string;
   imageStorageKey: string | null;
   imageAlt: string;
+  audioStorageKey: string | null;
+  audioMaxPlays: number;
   feedback: string;
   competency: string;
   difficulty: QuestionDifficulty;
@@ -50,7 +52,12 @@ export interface QuizSettingsView {
   drawCount: number | null;
   reviewMode: QuizReviewMode;
   examMode: boolean;
-  allowReadAloud: boolean;
+  /** Una pregunta a la vez, sin regresar. */
+  lockNavigation: boolean;
+  /** Modo examen: salidas permitidas antes de enviarse solo (nulo = sin límite). */
+  maxFocusLosses: number | null;
+  /** Segundos por pregunta (nulo = sin límite). Implica no regresar. */
+  secondsPerQuestion: number | null;
   gradePolicy: QuizGradePolicy;
 }
 
@@ -61,7 +68,9 @@ export const DEFAULT_QUIZ_SETTINGS: QuizSettingsView = {
   drawCount: null,
   reviewMode: "IMMEDIATE",
   examMode: false,
-  allowReadAloud: true,
+  lockNavigation: false,
+  maxFocusLosses: null,
+  secondsPerQuestion: null,
   gradePolicy: "BEST",
 };
 
@@ -73,6 +82,8 @@ export async function loadQuizQuestions(activityId: string, executor: DbExecutor
       prompt: quizQuestions.promptSanitized,
       imageStorageKey: quizQuestions.imageStorageKey,
       imageAlt: quizQuestions.imageAlt,
+      audioStorageKey: quizQuestions.audioStorageKey,
+      audioMaxPlays: quizQuestions.audioMaxPlays,
       optionsJson: quizQuestions.optionsJson,
       correctAnswerJson: quizQuestions.correctAnswerJson,
       points: quizQuestions.points,
@@ -92,6 +103,8 @@ export async function loadQuizQuestions(activityId: string, executor: DbExecutor
     prompt: r.prompt,
     imageStorageKey: r.imageStorageKey,
     imageAlt: r.imageAlt,
+    audioStorageKey: r.audioStorageKey,
+    audioMaxPlays: r.audioMaxPlays,
     points: Number(r.points) || 1,
     feedback: r.feedback,
     competency: r.competency,
@@ -112,7 +125,10 @@ export async function loadQuizSettings(activityId: string, executor: DbExecutor 
     drawCount: row.drawCount,
     reviewMode: row.reviewMode,
     examMode: row.examMode,
-    allowReadAloud: row.allowReadAloud,
+    // Con tiempo por pregunta no se puede regresar (si no, el límite no tendría efecto).
+    lockNavigation: row.lockNavigation || row.secondsPerQuestion !== null,
+    maxFocusLosses: row.maxFocusLosses,
+    secondsPerQuestion: row.secondsPerQuestion,
     gradePolicy: row.gradePolicy,
   };
 }
@@ -239,7 +255,8 @@ export async function finalizeAttempt(
     questions: readonly StoredQuestion[];
     answers: Record<string, string[]>;
     now: Date;
-    reason: "SUBMITTED" | "TIME_UP";
+    /** SUBMITTED (enviado), TIME_UP (tiempo) o FOCUS_LIMIT (superó las salidas del modo examen). */
+    reason: "SUBMITTED" | "TIME_UP" | "FOCUS_LIMIT";
     syncToSiga: boolean;
     maxScore: number;
     actorUserId: string;
@@ -271,7 +288,12 @@ export async function finalizeAttempt(
   await recordAudit(
     {
       actorUserId: options.actorUserId,
-      action: options.reason === "TIME_UP" ? "AULA_QUIZ_ATTEMPT_TIME_UP" : "AULA_QUIZ_ATTEMPT_SUBMITTED",
+      action:
+        options.reason === "TIME_UP"
+          ? "AULA_QUIZ_ATTEMPT_TIME_UP"
+          : options.reason === "FOCUS_LIMIT"
+            ? "AULA_QUIZ_ATTEMPT_FOCUS_LIMIT"
+            : "AULA_QUIZ_ATTEMPT_SUBMITTED",
       entityType: "quiz_attempt",
       entityId: options.attempt.id,
       after: {
@@ -363,13 +385,16 @@ export async function courseBankScope(courseAssignmentId: string): Promise<{ sub
   return row ?? null;
 }
 
-/** Borra una imagen privada solo si ninguna otra pregunta o ítem del banco la usa. */
+/** Borra un archivo privado (imagen o audio) solo si ninguna pregunta ni ítem del banco lo usa. */
 export async function deleteImageIfUnused(key: string | null): Promise<void> {
   if (!key) return;
-  const [q] = await db.select({ n: sql<number>`count(*)::int` }).from(quizQuestions).where(eq(quizQuestions.imageStorageKey, key));
+  const [q] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(quizQuestions)
+    .where(or(eq(quizQuestions.imageStorageKey, key), eq(quizQuestions.audioStorageKey, key)));
   const [b] = await db
     .select({ n: sql<number>`count(*)::int` })
     .from(questionBankItems)
-    .where(eq(questionBankItems.imageStorageKey, key));
+    .where(or(eq(questionBankItems.imageStorageKey, key), eq(questionBankItems.audioStorageKey, key)));
   if ((q?.n ?? 0) + (b?.n ?? 0) === 0) await deletePrivateAulaFile(key);
 }

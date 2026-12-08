@@ -19,6 +19,12 @@ export interface AdmissionDocSpec {
   label: string;
   description: string;
   requiredFor: readonly LevelCode[];
+  /**
+   * Esencial: se adjunta en el formulario al radicar (identidad del estudiante
+   * y del acudiente). Los demás se suben después con el radicado o se entregan
+   * en físico en Secretaría, sin bloquear la solicitud.
+   */
+  essential?: boolean;
 }
 
 export const ADMISSION_DOCUMENTS: readonly AdmissionDocSpec[] = [
@@ -27,12 +33,14 @@ export const ADMISSION_DOCUMENTS: readonly AdmissionDocSpec[] = [
     label: "Registro civil o Tarjeta de identidad",
     description: "Copia legible por ambas caras del documento del estudiante.",
     requiredFor: ["PREESCOLAR", "PRIMARIA", "BACHILLERATO"],
+    essential: true,
   },
   {
     key: "documento_acudiente",
     label: "Documento del acudiente principal",
     description: "Cédula de ciudadanía o extranjería del responsable financiero.",
     requiredFor: ["PREESCOLAR", "PRIMARIA", "BACHILLERATO"],
+    essential: true,
   },
   {
     key: "certificado_eps",
@@ -73,6 +81,14 @@ export const ADMISSION_DOCUMENTS: readonly AdmissionDocSpec[] = [
 ] as const;
 
 export const ADMISSION_DOC_KEYS = ADMISSION_DOCUMENTS.map((d) => d.key);
+/** Documentos que se adjuntan obligatoriamente al radicar. */
+export const ESSENTIAL_ADMISSION_DOC_KEYS = ADMISSION_DOCUMENTS.filter((d) => d.essential).map((d) => d.key);
+
+/** Cómo entregará la familia un documento que no adjuntó al radicar. */
+export const ADMISSION_DOC_DELIVERY_LABELS: Record<"ONLINE" | "PHYSICAL", string> = {
+  ONLINE: "Lo subo después",
+  PHYSICAL: "Lo entrego en físico",
+};
 
 export const FEE_SCHEDULE_2027: Record<LevelCode, { enrollmentCop: number; monthlyCop: number }> = {
   PREESCOLAR: { enrollmentCop: 780_000, monthlyCop: 560_000 },

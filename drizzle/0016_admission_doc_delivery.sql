@@ -1,0 +1,2 @@
+CREATE TYPE "public"."admission_doc_delivery" AS ENUM('ONLINE', 'PHYSICAL');--> statement-breakpoint
+ALTER TABLE "enrollment_documents" ADD COLUMN "delivery" "admission_doc_delivery" DEFAULT 'ONLINE' NOT NULL;

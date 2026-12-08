@@ -4,22 +4,23 @@ import { db } from "@/db";
 import { admissionApplications, enrollmentDocuments, paymentReports } from "@/db/schema";
 import { can } from "@/modules/core/auth/permissions";
 import { getSession } from "@/modules/core/auth/session";
-import { normalizeDocumentNumber } from "@/modules/core/users/schemas";
+import { lookupTicketAuthorizes } from "@/modules/matriculas/public-lookup";
 import { readPrivateAdmissionFile } from "@/modules/matriculas/storage";
+import { PRIVATE_FILE_CSP } from "@/modules/core/security/csp";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * Descarga segura de documentos de matrícula y comprobantes de pago (Ley 1581).
- * Autoriza exclusivamente a Coordinación/Secretaría (`enrollment.review`) o al
- * acudiente que aporta `radicado` + `documento` coincidentes.
+ * Autoriza exclusivamente a Secretaría/Rectoría (`enrollment.review`) o a la
+ * familia que abrió ese expediente en `/matriculas` (cookie httpOnly firmada que
+ * deja `lookupAdmissionAction` tras verificar radicado + documento por POST).
+ * El documento del acudiente NUNCA viaja en esta URL.
  */
 export async function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams;
   const tipo = sp.get("tipo"); // "doc" | "pago" | "reporte"
   const id = sp.get("id") ?? "";
-  const radicado = (sp.get("radicado") ?? "").trim().toUpperCase();
-  const docAcudiente = normalizeDocumentNumber(sp.get("doc") ?? "");
   const forceDownload = sp.get("descargar") === "1";
 
   if ((tipo !== "doc" && tipo !== "pago" && tipo !== "reporte") || !UUID_RE.test(id)) {
@@ -52,7 +53,7 @@ export async function GET(req: NextRequest) {
       .select({
         storageKey: enrollmentDocuments.storageKey,
         originalFileName: enrollmentDocuments.originalFileName,
-        trackingCode: admissionApplications.trackingCode,
+        applicationId: enrollmentDocuments.applicationId,
         guardianDocNumber: admissionApplications.guardianDocNumber,
       })
       .from(enrollmentDocuments)
@@ -62,13 +63,7 @@ export async function GET(req: NextRequest) {
 
     if (!row?.storageKey) return new NextResponse("Documento no encontrado.", { status: 404 });
 
-    const matchesPublic =
-      radicado.length > 0 &&
-      docAcudiente.length >= 5 &&
-      row.trackingCode === radicado &&
-      row.guardianDocNumber === docAcudiente;
-
-    if (!isStaff && !matchesPublic) {
+    if (!isStaff && !(await lookupTicketAuthorizes(row.applicationId, row.guardianDocNumber))) {
       return new NextResponse("No autorizado.", { status: 403 });
     }
     storageKey = row.storageKey;
@@ -86,13 +81,7 @@ export async function GET(req: NextRequest) {
 
     if (!row?.paymentReceiptKey) return new NextResponse("Comprobante no encontrado.", { status: 404 });
 
-    const matchesPublic =
-      radicado.length > 0 &&
-      docAcudiente.length >= 5 &&
-      row.trackingCode === radicado &&
-      row.guardianDocNumber === docAcudiente;
-
-    if (!isStaff && !matchesPublic) {
+    if (!isStaff && !(await lookupTicketAuthorizes(id, row.guardianDocNumber))) {
       return new NextResponse("No autorizado.", { status: 403 });
     }
     storageKey = row.paymentReceiptKey;
@@ -113,7 +102,7 @@ export async function GET(req: NextRequest) {
       "Content-Length": String(file.buffer.length),
       "Content-Disposition": `${disposition}; filename="${finalName}"`,
       "X-Content-Type-Options": "nosniff",
-      "Content-Security-Policy": "default-src 'none'; sandbox",
+      "Content-Security-Policy": PRIVATE_FILE_CSP,
       "Cache-Control": "private, no-store",
     },
   });

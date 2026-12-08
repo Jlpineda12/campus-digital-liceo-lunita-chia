@@ -6,10 +6,18 @@ import { pillButtonClass } from "@/components/ui/PillButton";
 import { emitToast } from "@/components/ui/ToastViewport";
 import { saveCourseThemeAction, type AulaActionState } from "@/modules/aula/actions";
 import {
+  DOODLE_BANNER_THUMB_SIZE,
+  DOODLE_BANNERS,
+  DOODLE_SUBJECTS,
+  findDoodleSubject,
+  type DoodleBanner,
+} from "@/modules/aula/doodle-art";
+import {
   ACCENT_TONE_META,
   ACCENT_TONES,
   BANNER_PRESET_LABELS,
-  BANNER_PRESETS,
+  CLASSIC_BANNER_PRESETS,
+  isDoodleBannerPreset,
   COURSE_ICON_LABELS,
   COURSE_ICONS,
   type AccentTone,
@@ -26,6 +34,7 @@ const INITIAL: AulaActionState = { status: "idle" };
 /**
  * Estudio visual de personalización del curso para docentes:
  * 14 colores + color personalizado (#RRGGBB accesible), 12 artes SVG de portada,
+ * 60 portadas ilustradas doodle (3 por materia; primero las de la materia del curso),
  * subida privada de imagen propia para el banner, 20 emblemas SVG duotono y mensaje de bienvenida.
  */
 export function CourseThemeCustomizer({
@@ -62,6 +71,10 @@ export function CourseThemeCustomizer({
 
   const [state, action, pending] = useActionState(saveCourseThemeAction, INITIAL);
   const id = useId();
+  const ownSubject = findDoodleSubject({ name: subjectName });
+  const ownDoodles = DOODLE_BANNERS.filter((b) => b.code === ownSubject?.code);
+  const otherSubjects = DOODLE_SUBJECTS.filter((sub) => sub.code !== ownSubject?.code);
+  const isDoodle = isDoodleBannerPreset(bannerPreset);
 
   useEffect(() => {
     return () => {
@@ -217,7 +230,12 @@ export function CourseThemeCustomizer({
           {/* 2. Paleta amplia (14 colores + selector personalizado #RRGGBB) */}
           <div>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="field-label mb-0">Paleta de color (14 tonos + color personalizado)</p>
+              <p className="field-label mb-0">
+                Paleta de color (14 tonos + color personalizado)
+                {isDoodle && (
+                  <span className="ml-1.5 font-normal text-muted">— aplica a los artes SVG, no a las ilustraciones</span>
+                )}
+              </p>
               <div className="flex items-center gap-2">
                 <label className="inline-flex cursor-pointer items-center gap-2 rounded-pill border border-line-2 bg-white px-2.5 py-1 text-xs font-bold text-navy hover:bg-cloud">
                   <input
@@ -271,10 +289,46 @@ export function CourseThemeCustomizer({
             </div>
           </div>
 
-          {/* 3. Estilo SVG de fondo (12 artes exclusivos) */}
+          {/* 3. Portadas ilustradas doodle (3 por materia) */}
           <div>
             <p className="field-label">
-              Arte SVG de fondo (12 estilos)
+              Portada ilustrada{ownSubject ? ` de ${ownSubject.shortName}` : ""}
+              {resolvedPreviewBannerUrl && (
+                <span className="ml-1.5 font-normal text-muted">
+                  — quita la imagen propia si deseas mostrar la ilustración
+                </span>
+              )}
+            </p>
+            <p className="-mt-0.5 mb-2 text-[0.72rem] text-muted">
+              Dibujos a mano sobre color vivo. El título va en una etiqueta blanca para que siempre se lea bien.
+            </p>
+            {ownDoodles.length > 0 && (
+              <DoodleThumbGrid banners={ownDoodles} selected={bannerPreset} onSelect={setBannerPreset} />
+            )}
+            <details className="group mt-2 rounded-control border border-line-2 bg-white">
+              <summary className="cursor-pointer list-none px-3 py-2 text-xs font-bold text-cobalt hover:bg-cloud/60 [&::-webkit-details-marker]:hidden">
+                {ownDoodles.length > 0 ? "Ver portadas de otras materias" : "Ver portadas ilustradas por materia"}
+                <span className="ml-1 font-semibold text-muted">({otherSubjects.length * 3})</span>
+              </summary>
+              <div className="grid max-h-80 gap-3 overflow-y-auto border-t border-line px-3 py-3">
+                {otherSubjects.map((sub) => (
+                  <div key={sub.code}>
+                    <p className="mb-1 text-[0.7rem] font-extrabold tracking-wide text-navy uppercase">{sub.shortName}</p>
+                    <DoodleThumbGrid
+                      banners={DOODLE_BANNERS.filter((b) => b.code === sub.code)}
+                      selected={bannerPreset}
+                      onSelect={setBannerPreset}
+                    />
+                  </div>
+                ))}
+              </div>
+            </details>
+          </div>
+
+          {/* 4. Estilo SVG de fondo (12 artes exclusivos) */}
+          <div>
+            <p className="field-label">
+              Arte SVG sobre color (12 estilos)
               {resolvedPreviewBannerUrl && (
                 <span className="ml-1.5 font-normal text-muted">
                   — quita la imagen propia si deseas mostrar el arte SVG
@@ -282,7 +336,7 @@ export function CourseThemeCustomizer({
               )}
             </p>
             <div className="mt-1.5 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
-              {BANNER_PRESETS.map((preset) => (
+              {CLASSIC_BANNER_PRESETS.map((preset) => (
                 <button
                   key={preset}
                   type="button"
@@ -299,7 +353,7 @@ export function CourseThemeCustomizer({
             </div>
           </div>
 
-          {/* 4. Emblema SVG personalizado del curso (20 SVGs duotono) */}
+          {/* 5. Emblema SVG personalizado del curso (20 SVGs duotono) */}
           <div>
             <p className="field-label">Emblema SVG del curso (20 diseños personalizados)</p>
             <div className="mt-1.5 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
@@ -324,7 +378,7 @@ export function CourseThemeCustomizer({
             </div>
           </div>
 
-          {/* 5. Estilo de vista de unidades */}
+          {/* 6. Estilo de vista de unidades */}
           <div>
             <p className="field-label">Cómo se muestran las unidades</p>
             <div className="mt-1.5 grid gap-2 sm:grid-cols-2">
@@ -355,7 +409,7 @@ export function CourseThemeCustomizer({
             </div>
           </div>
 
-          {/* 6. Mensaje de bienvenida */}
+          {/* 7. Mensaje de bienvenida */}
           <div>
             <label htmlFor={`${id}-welcome`} className="field-label">
               Mensaje de bienvenida en portada (opcional)
@@ -398,6 +452,52 @@ export function CourseThemeCustomizer({
           </div>
         </form>
       </section>
+    </div>
+  );
+}
+
+/** Miniaturas seleccionables de portadas ilustradas (WebP de 400×100, carga diferida). */
+function DoodleThumbGrid({
+  banners,
+  selected,
+  onSelect,
+}: {
+  banners: readonly DoodleBanner[];
+  selected: BannerPreset;
+  onSelect: (key: BannerPreset) => void;
+}) {
+  return (
+    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+      {banners.map((b) => {
+        const isSelected = selected === b.key;
+        return (
+          <button
+            key={b.key}
+            type="button"
+            onClick={() => onSelect(b.key)}
+            aria-pressed={isSelected}
+            className={`group/thumb relative overflow-hidden rounded-control border-2 text-left transition-shadow focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-cobalt ${
+              isSelected ? "border-navy shadow-[0_0_0_2px_var(--color-yellow)]" : "border-line-2 hover:border-navy/50"
+            }`}
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={b.thumbSrc}
+              alt=""
+              width={DOODLE_BANNER_THUMB_SIZE.width}
+              height={DOODLE_BANNER_THUMB_SIZE.height}
+              loading="lazy"
+              decoding="async"
+              className="block aspect-[4/1] h-auto w-full object-cover"
+              style={{ backgroundColor: b.background }}
+            />
+            <span className="flex items-center justify-between gap-1 bg-white px-2 py-1 text-[0.7rem] font-bold text-navy">
+              {b.label}
+              {isSelected && <Check className="size-3.5 shrink-0 text-green-solid" aria-hidden />}
+            </span>
+          </button>
+        );
+      })}
     </div>
   );
 }

@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+<title>Inglés · Hello, world!</title>
+<defs><filter id="rough" filterUnits="userSpaceOnUse" x="-20" y="-20" width="296" height="296"><feTurbulence type="fractalNoise" baseFrequency="0.04" numOctaves="2" seed="7"/><feDisplacementMap in="SourceGraphic" scale="3" xChannelSelector="R" yChannelSelector="G"/></filter></defs>
+<g filter="url(#rough)"><circle cx="128" cy="128" r="108" fill="#7CC8F5" stroke="#2B2540" stroke-width="5" stroke-linejoin="round"/>
+<circle cx="128" cy="128" r="92" fill="none" stroke="#FFFFFF" stroke-width="4" stroke-dasharray="2 11" stroke-linecap="round"/>
+<circle cx="128" cy="128" r="74" fill="#FFFFFF" stroke="#2B2540" stroke-width="5" stroke-linejoin="round"/>
+<g transform="translate(128.0 128.0) rotate(4.1) scale(1.220) translate(-50 -50)" stroke="#2B2540" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <path d="M14 18 H86 C92 18 94 22 94 28 V62 C94 68 92 72 86 72 H42 L22 90 L26 72 H14 C8 72 6 68 6 62 V28 C6 22 8 18 14 18 Z" fill="#FFFFFF"/>
+    <g transform="translate(14 20) scale(0.5)"><path d="M32 20 V80 M68 20 V80 M32 50 H68" fill="none" stroke="#2B2540" stroke-width="13"/><path d="M32 20 V80 M68 20 V80 M32 50 H68" fill="none" stroke="#EE4B4B" stroke-width="6.5"/></g>
+    <g transform="translate(36 20) scale(0.5)"><path d="M50 44 V80 M50 26 V27" fill="none" stroke="#2B2540" stroke-width="13"/><path d="M50 44 V80 M50 26 V27" fill="none" stroke="#3A7BFF" stroke-width="6.5"/></g>
+    <g transform="translate(52 20) scale(0.5)"><path d="M50 20 V60 M50 77 V78" fill="none" stroke="#2B2540" stroke-width="13"/><path d="M50 20 V60 M50 77 V78" fill="none" stroke="#FF9F1C" stroke-width="6.5"/></g></g>
+<g transform="translate(34 40) scale(0.650) translate(-20 -20)" stroke="#2B2540" stroke-width="3.4" stroke-linejoin="round"><path d="M20 4 C21 14 26 19 36 20 C26 21 21 26 20 36 C19 26 14 21 4 20 C14 19 19 14 20 4 Z" fill="#FFD23F"/></g></g>
+</svg>

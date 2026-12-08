@@ -88,6 +88,8 @@ export async function importBankItemsAction(_prev: AulaActionState, formData: Fo
         promptSanitized: i.promptSanitized,
         imageStorageKey: i.imageStorageKey,
         imageAlt: i.imageAlt,
+        audioStorageKey: i.audioStorageKey,
+        audioMaxPlays: i.audioMaxPlays,
         optionsJson: i.optionsJson,
         correctAnswerJson: i.correctAnswerJson,
         points: i.points,
@@ -161,6 +163,8 @@ export async function saveQuestionToBankAction(_prev: AulaActionState, formData:
         promptSanitized: q.question.promptSanitized,
         imageStorageKey: q.question.imageStorageKey,
         imageAlt: q.question.imageAlt,
+        audioStorageKey: q.question.audioStorageKey,
+        audioMaxPlays: q.question.audioMaxPlays,
         optionsJson: q.question.optionsJson,
         correctAnswerJson: q.question.correctAnswerJson,
         points: q.question.points,
@@ -188,7 +192,12 @@ export async function deleteBankItemAction(_prev: AulaActionState, formData: For
   if (actor.role !== "TEACHER" && actor.role !== "ADMIN") return { status: "error", message: "No autorizado." };
 
   const [item] = await db
-    .select({ id: questionBankItems.id, createdBy: questionBankItems.createdBy, imageStorageKey: questionBankItems.imageStorageKey })
+    .select({
+      id: questionBankItems.id,
+      createdBy: questionBankItems.createdBy,
+      imageStorageKey: questionBankItems.imageStorageKey,
+      audioStorageKey: questionBankItems.audioStorageKey,
+    })
     .from(questionBankItems)
     .where(eq(questionBankItems.id, itemId))
     .limit(1);
@@ -204,7 +213,7 @@ export async function deleteBankItemAction(_prev: AulaActionState, formData: For
       tx,
     );
   });
-  await deleteImageIfUnused(item.imageStorageKey);
+  await Promise.all([deleteImageIfUnused(item.imageStorageKey), deleteImageIfUnused(item.audioStorageKey)]);
   refresh();
   return { status: "success", message: "Pregunta retirada del banco." };
 }

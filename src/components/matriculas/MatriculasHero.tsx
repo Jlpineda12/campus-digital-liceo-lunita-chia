@@ -42,10 +42,10 @@ const STEP_ICONS: Record<number, ReactNode> = {
 };
 
 const STEPS = [
-  { n: 1, title: "Solicitud y grado", hint: "Formulario en 4 pasos", tone: "t-orange" },
-  { n: 2, title: "8 documentos", hint: "Se suben aquí mismo", tone: "t-sky" },
-  { n: 3, title: "Soporte de pago", hint: "Nequi, PSE, Bre-B…", tone: "t-green" },
-  { n: 4, title: "¡Cupo confirmado!", hint: "Bienvenido a Lunita", tone: "t-purple" },
+  { n: 1, title: "Solicitud", hint: "Formulario de 10 minutos", tone: "t-orange" },
+  { n: 2, title: "Documentos", hint: "Con tu código de radicado", tone: "t-sky" },
+  { n: 3, title: "Pago", hint: "PSE, Nequi, Bre-B…", tone: "t-green" },
+  { n: 4, title: "¡Cupo confirmado!", hint: "Secretaría revisa y te avisa", tone: "t-purple" },
 ];
 
 /**
@@ -106,7 +106,8 @@ export function MatriculasHero({ today, hasSession }: { today: string; hasSessio
             ¡Únete a la <span>familia Lunita!</span>
           </h1>
           <p className="mhero__lead">
-            Haz todo en línea: solicitud, documentos y pago. Te guiamos en 4 pasos sencillos.
+            Haz todo en línea, en 4 etapas: llenas la solicitud, subes los documentos, pagas la matrícula y
+            Secretaría confirma el cupo.
           </p>
           <ul className="mhero__chips">
             {daysLeft >= 0 && (
@@ -130,7 +131,7 @@ export function MatriculasHero({ today, hasSession }: { today: string; hasSessio
         </div>
       </div>
 
-      <ol className="mhero__route" aria-label="Pasos del proceso de matrícula">
+      <ol className="mhero__route" aria-label="Etapas del proceso de matrícula">
         <li className="mhero__comet" aria-hidden />
         {STEPS.map((s) => (
           <li key={s.n} className={`mhero__step ${s.tone}`} style={{ "--i": s.n } as CSSProperties}>

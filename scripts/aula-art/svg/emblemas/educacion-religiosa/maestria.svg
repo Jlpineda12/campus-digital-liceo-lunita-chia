@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+<title>Educación Religiosa · Corazón en paz</title>
+<defs><filter id="rough" filterUnits="userSpaceOnUse" x="-20" y="-20" width="296" height="296"><feTurbulence type="fractalNoise" baseFrequency="0.04" numOctaves="2" seed="9"/><feDisplacementMap in="SourceGraphic" scale="3" xChannelSelector="R" yChannelSelector="G"/></filter></defs>
+<g filter="url(#rough)"><path d="M96 150 L62 246 L86 232 L100 252 L124 160 Z" fill="#7CC8F5" stroke="#2B2540" stroke-width="5" stroke-linejoin="round"/>
+<path d="M160 150 L194 246 L170 232 L156 252 L132 160 Z" fill="#FFD99A" stroke="#2B2540" stroke-width="5" stroke-linejoin="round"/>
+<path d="M128.0 6.0 L150.8 27.0 L181.0 20.2 L190.2 49.8 L219.8 59.0 L213.0 89.2 L234.0 112.0 L213.0 134.8 L219.8 165.0 L190.2 174.2 L181.0 203.8 L150.8 197.0 L128.0 218.0 L105.2 197.0 L75.0 203.8 L65.8 174.2 L36.2 165.0 L43.0 134.8 L22.0 112.0 L43.0 89.2 L36.2 59.0 L65.8 49.8 L75.0 20.2 L105.2 27.0 Z" fill="#FFC93C" stroke="#2B2540" stroke-width="5" stroke-linejoin="round"/>
+<circle cx="128" cy="112" r="72" fill="#B9A2F7" stroke="#2B2540" stroke-width="5" stroke-linejoin="round"/>
+<circle cx="128" cy="112" r="58" fill="#FFFFFF" stroke="#2B2540" stroke-width="5" stroke-linejoin="round"/>
+<g transform="translate(128.0 112.0) rotate(0.1) scale(0.980) translate(-50 -50)" stroke="#2B2540" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M50 88 C40 80 8 62 8 36 C8 20 20 12 32 12 C40 12 46 16 50 24 C54 16 60 12 68 12 C80 12 92 20 92 36 C92 62 60 80 50 88 Z" fill="#EE4B4B"/>
+    <path d="M22 34 C22 28 26 24 32 23" fill="none" stroke="#FFFFFF" stroke-width="3.5"/></g>
+<g transform="translate(34 40) scale(0.650) translate(-20 -20)" stroke="#2B2540" stroke-width="3.4" stroke-linejoin="round"><path d="M20 4 C21 14 26 19 36 20 C26 21 21 26 20 36 C19 26 14 21 4 20 C14 19 19 14 20 4 Z" fill="#FFD23F"/></g>
+<g transform="translate(222 46) scale(0.500) translate(-20 -20)" stroke="#2B2540" stroke-width="3.4" stroke-linejoin="round"><path d="M20 4 C21 14 26 19 36 20 C26 21 21 26 20 36 C19 26 14 21 4 20 C14 19 19 14 20 4 Z" fill="#FFD23F"/></g>
+<g transform="translate(226 200) scale(0.400) translate(-20 -20)" stroke="#2B2540" stroke-width="3.4" stroke-linejoin="round"><path d="M20 4 C21 14 26 19 36 20 C26 21 21 26 20 36 C19 26 14 21 4 20 C14 19 19 14 20 4 Z" fill="#FFD23F"/></g></g>
+</svg>

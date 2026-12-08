@@ -1,5 +1,6 @@
 import { StheamiBadge } from "@/components/ui/StheamiBadge";
 import type { StheamiPillar } from "@/modules/core/academic-structure/stheami";
+import { DOODLE_BANNER_SIZE, getDoodleBanner, type DoodleBanner } from "@/modules/aula/doodle-art";
 import {
   resolveBannerGradient,
   type BannerPreset,
@@ -362,6 +363,25 @@ export function CourseBanner({
         ? `/api/aula/archivos?tipo=banner&id=${courseAssignmentId}`
         : null;
 
+  // Portada ilustrada (doodle): diseño propio para que el dibujo se vea completo.
+  const doodle = bannerImageSrc ? null : getDoodleBanner(theme.bannerPreset);
+  if (doodle) {
+    return (
+      <DoodleCourseBanner
+        doodle={doodle}
+        subjectName={subjectName}
+        groupName={groupName}
+        gradeName={gradeName}
+        teacherName={teacherName}
+        periodName={periodName}
+        pillar={pillar}
+        theme={theme}
+        subtitleRight={subtitleRight}
+        actions={actions}
+      />
+    );
+  }
+
   return (
     <div
       className="relative overflow-hidden rounded-card border border-white/15 px-6 py-6 text-white shadow-sm"
@@ -416,6 +436,83 @@ export function CourseBanner({
         </div>
 
         {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Portada ilustrada (doodle). Al entrar al curso, el título de la materia va ARRIBA,
+ * sobre el fondo de la página (tinta oscura, contraste WCAG AA), y el dibujo se ve
+ * completo debajo, sin texto encima. El mensaje de bienvenida cierra la tarjeta.
+ */
+function DoodleCourseBanner({
+  doodle,
+  subjectName,
+  groupName,
+  gradeName,
+  teacherName,
+  periodName,
+  pillar,
+  theme,
+  subtitleRight,
+  actions,
+}: {
+  doodle: DoodleBanner;
+  subjectName: string;
+  groupName: string;
+  gradeName: string;
+  teacherName: string | null;
+  periodName: string;
+  pillar: StheamiPillar;
+  theme: CourseThemeConfig;
+  subtitleRight?: string;
+  actions?: React.ReactNode;
+}) {
+  return (
+    <div className="grid gap-3 text-ink">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-3.5">
+          <div className="grid size-12 shrink-0 place-items-center rounded-2xl bg-navy text-yellow shadow-xs">
+            <CourseEmblemIcon iconKey={theme.iconKey} className="size-6" />
+          </div>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <StheamiBadge pillar={pillar} size="sm" />
+              <span className="text-xs font-extrabold tracking-wider text-cobalt uppercase">
+                Órbita Virtual · {groupName} ({gradeName})
+              </span>
+            </div>
+            <h1 className="mt-1 text-step-3 leading-tight text-navy">{subjectName}</h1>
+            <p className="mt-0.5 text-sm font-medium text-ink-2">
+              {teacherName ? `Prof. ${teacherName}` : "Docente por asignar"} · {periodName}
+              {subtitleRight ? ` · ${subtitleRight}` : ""}
+            </p>
+          </div>
+        </div>
+
+        {actions && (
+          <div className="flex flex-wrap items-center gap-2 rounded-control bg-navy p-1.5 shadow-sm">{actions}</div>
+        )}
+      </div>
+
+      <div className="overflow-hidden rounded-card border-2 border-navy shadow-sm">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={doodle.src}
+          alt=""
+          aria-hidden="true"
+          width={DOODLE_BANNER_SIZE.width}
+          height={DOODLE_BANNER_SIZE.height}
+          decoding="async"
+          className="block aspect-[4/1] min-h-28 w-full object-cover object-[70%_center]"
+          style={{ backgroundColor: doodle.background }}
+        />
+        {theme.welcomeMessage && (
+          <p className="border-t-2 border-navy bg-white px-4 py-2.5 text-sm leading-relaxed text-ink sm:px-5">
+            {theme.welcomeMessage}
+          </p>
+        )}
       </div>
     </div>
   );

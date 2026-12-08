@@ -1,10 +1,14 @@
 /**
  * Catálogo puro de temas visuales personalizables por curso en Órbita Virtual.
- * Incluye 12 artes SVG de portada, 14 paletas + color personalizado (#RRGGBB con
- * degradado accesible WCAG AA), 20 emblemas SVG duotono y soporte de imagen propia.
+ * Incluye 12 artes SVG de portada, 60 portadas ilustradas "doodle" (3 por materia,
+ * ver `doodle-art.ts`), 14 paletas + color personalizado (#RRGGBB con degradado
+ * accesible WCAG AA), 20 emblemas SVG duotono y soporte de imagen propia.
  */
 
-export const BANNER_PRESETS = [
+import { DOODLE_BANNERS, DOODLE_BANNER_KEYS, type DoodleBannerKey } from "./doodle-art";
+
+/** Artes SVG vectoriales originales (se pintan sobre el degradado del color elegido). */
+export const CLASSIC_BANNER_PRESETS = [
   "constellation",
   "geometry",
   "botanical",
@@ -18,9 +22,17 @@ export const BANNER_PRESETS = [
   "artbrush",
   "literature",
 ] as const;
-export type BannerPreset = (typeof BANNER_PRESETS)[number];
+export type ClassicBannerPreset = (typeof CLASSIC_BANNER_PRESETS)[number];
+export type BannerPreset = ClassicBannerPreset | DoodleBannerKey;
 
-export const BANNER_PRESET_LABELS: Record<BannerPreset, string> = {
+/** Todas las portadas válidas: 12 artes SVG + 60 ilustraciones doodle por materia. */
+export const BANNER_PRESETS: readonly BannerPreset[] = [...CLASSIC_BANNER_PRESETS, ...DOODLE_BANNER_KEYS];
+
+export function isDoodleBannerPreset(preset: string): preset is DoodleBannerKey {
+  return preset.startsWith("doodle-") && (DOODLE_BANNER_KEYS as readonly string[]).includes(preset);
+}
+
+const CLASSIC_BANNER_LABELS: Record<ClassicBannerPreset, string> = {
   constellation: "Constelación Lunita",
   geometry: "Geometría moderna",
   botanical: "Naturaleza y ciencia",
@@ -33,6 +45,11 @@ export const BANNER_PRESET_LABELS: Record<BannerPreset, string> = {
   mathgrid: "Plano cartesiano",
   artbrush: "Trazos artísticos",
   literature: "Letras y libros",
+};
+
+export const BANNER_PRESET_LABELS: Record<BannerPreset, string> = {
+  ...CLASSIC_BANNER_LABELS,
+  ...(Object.fromEntries(DOODLE_BANNERS.map((b) => [b.key, b.label])) as Record<DoodleBannerKey, string>),
 };
 
 export const ACCENT_TONES = [

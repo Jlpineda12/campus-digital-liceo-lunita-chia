@@ -33,9 +33,14 @@ import {
 } from "./schemas";
 import {
   deletePrivateAulaFile,
+  IMAGE_MIMES,
   MAX_IMAGE_FILE_BYTES,
+  MAX_OFFICE_FILE_BYTES,
+  MAX_RESOURCE_IMAGE_BYTES,
+  MAX_RESOURCE_IMAGES_PER_UPLOAD,
   MAX_RESOURCE_PDF_BYTES,
   MAX_SUBMISSION_FILE_BYTES,
+  OFFICE_MIMES,
   savePrivateAulaFile,
 } from "./storage";
 import {
@@ -113,7 +118,11 @@ export async function createUnitAction(
   return { status: "success", message: `Unidad «${title}» creada.` };
 }
 
-/** Agrega un recurso (lectura, video o enlace seguro) a una unidad del curso. */
+/**
+ * Agrega material a una unidad: lectura, video, enlace seguro, PDF, documento de Office
+ * (sin macros) o una galería de imágenes. Todo archivo va a almacenamiento privado
+ * validado por magic bytes; si algo falla se borran los archivos ya guardados.
+ */
 export async function createResourceAction(
   _prev: AulaActionState,
   formData: FormData,
@@ -144,23 +153,30 @@ export async function createResourceAction(
 
   const cleanTitle = sanitizeAulaText(input.title);
   let cleanContent = "";
-  let storageKey: string | null = null;
-  let fileSizeBytes: number | null = null;
+  /** Archivos guardados (una fila por archivo: la galería sube varias imágenes a la vez). */
+  const stored: Array<{ storageKey: string; sizeBytes: number }> = [];
+  const rollback = () => Promise.all(stored.map((f) => deletePrivateAulaFile(f.storageKey)));
 
-  if (input.type === "PDF") {
-    const file = formData.get("file");
-    if (!(file instanceof File) || file.size === 0) {
-      return { status: "error", message: "Selecciona un archivo PDF para subir (máx. 10 MB)." };
+  if (input.type === "PDF" || input.type === "FILE" || input.type === "IMAGE") {
+    const files = formData.getAll("file").filter((f): f is File => f instanceof File && f.size > 0);
+    const rule =
+      input.type === "PDF"
+        ? { mimes: ["application/pdf"] as const, max: MAX_RESOURCE_PDF_BYTES, count: 1, empty: "Selecciona un archivo PDF (máx. 10 MB)." }
+        : input.type === "FILE"
+          ? { mimes: OFFICE_MIMES, max: MAX_OFFICE_FILE_BYTES, count: 1, empty: "Selecciona un documento de Word, Excel o PowerPoint (máx. 15 MB)." }
+          : { mimes: IMAGE_MIMES, max: MAX_RESOURCE_IMAGE_BYTES, count: MAX_RESOURCE_IMAGES_PER_UPLOAD, empty: "Selecciona al menos una imagen (PNG, JPG o WebP)." };
+    if (files.length === 0) return { status: "error", message: rule.empty };
+    if (files.length > rule.count) {
+      return { status: "error", message: `Puedes subir máximo ${rule.count} archivo(s) a la vez.` };
     }
-    const stored = await savePrivateAulaFile({
-      folder: "resources",
-      file,
-      allowedMimes: ["application/pdf"],
-      maxBytes: MAX_RESOURCE_PDF_BYTES,
-    });
-    if (!stored.ok) return { status: "error", message: stored.message };
-    storageKey = stored.storageKey;
-    fileSizeBytes = stored.sizeBytes;
+    for (const file of files) {
+      const saved = await savePrivateAulaFile({ folder: "resources", file, allowedMimes: rule.mimes, maxBytes: rule.max });
+      if (!saved.ok) {
+        await rollback();
+        return { status: "error", message: files.length > 1 ? `«${file.name.slice(0, 60)}»: ${saved.message}` : saved.message };
+      }
+      stored.push({ storageKey: saved.storageKey, sizeBytes: saved.sizeBytes });
+    }
     cleanContent = sanitizeAulaText(input.contentTextOrUrl);
   } else if (input.type === "LINK" || input.type === "VIDEO") {
     const safeUrl = sanitizeSafeUrl(input.contentTextOrUrl);
@@ -176,41 +192,53 @@ export async function createResourceAction(
   }
 
   const { ip } = await getRequestMeta();
-  await db.transaction(async (tx) => {
-    const [countRow] = await tx
-      .select({ total: sql<number>`count(*)::int` })
-      .from(learningResources)
-      .where(eq(learningResources.unitId, unit.id));
+  const rows = stored.length > 0 ? stored : [{ storageKey: null, sizeBytes: null }];
+  try {
+    await db.transaction(async (tx) => {
+      const [countRow] = await tx
+        .select({ total: sql<number>`count(*)::int` })
+        .from(learningResources)
+        .where(eq(learningResources.unitId, unit.id));
+      const base = countRow?.total ?? 0;
 
-    const [created] = await tx
-      .insert(learningResources)
-      .values({
-        unitId: unit.id,
-        type: input.type,
-        title: cleanTitle,
-        contentTextOrUrl: cleanContent,
-        storageKey,
-        fileSizeBytes,
-        displayOrder: countRow?.total ?? 0,
-        isPublished: true,
-      })
-      .returning({ id: learningResources.id });
+      const created = await tx
+        .insert(learningResources)
+        .values(
+          rows.map((f, i) => ({
+            unitId: unit.id,
+            type: input.type,
+            title: rows.length > 1 ? `${cleanTitle} (${i + 1})` : cleanTitle,
+            contentTextOrUrl: cleanContent,
+            storageKey: f.storageKey,
+            fileSizeBytes: f.sizeBytes,
+            displayOrder: base + i,
+            isPublished: true,
+          })),
+        )
+        .returning({ id: learningResources.id });
 
-    await recordAudit(
-      {
-        actorUserId: actor.id,
-        action: "AULA_RESOURCE_CREATED",
-        entityType: "learning_resource",
-        entityId: created!.id,
-        after: { title: cleanTitle, type: input.type, unitId: unit.id },
-        ipAddress: ip,
-      },
-      tx,
-    );
-  });
+      await recordAudit(
+        {
+          actorUserId: actor.id,
+          action: "AULA_RESOURCE_CREATED",
+          entityType: "learning_resource",
+          entityId: created[0]!.id,
+          after: { title: cleanTitle, type: input.type, unitId: unit.id, files: stored.length },
+          ipAddress: ip,
+        },
+        tx,
+      );
+    });
+  } catch {
+    await rollback();
+    return { status: "error", message: "No pudimos guardar el recurso. Intenta de nuevo." };
+  }
 
   refresh();
-  return { status: "success", message: `Recurso «${cleanTitle}» agregado.` };
+  return {
+    status: "success",
+    message: stored.length > 1 ? `${stored.length} imágenes agregadas a «${cleanTitle}».` : `Recurso «${cleanTitle}» agregado.`,
+  };
 }
 
 /** Marca un recurso como visto por el estudiante (avance del curso). */
@@ -238,6 +266,7 @@ export async function markResourceViewedAction(
       and(
         eq(learningResources.id, parsed.data.resourceId),
         eq(courseUnits.courseAssignmentId, parsed.data.courseAssignmentId),
+        eq(learningResources.isPublished, true),
       ),
     )
     .limit(1);

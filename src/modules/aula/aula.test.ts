@@ -17,6 +17,7 @@ import {
   ACCENT_TONES,
   BANNER_PRESETS,
   buildCustomColorGradient,
+  CLASSIC_BANNER_PRESETS,
   COURSE_ICONS,
   DEFAULT_COURSE_THEME,
   normalizeCourseTheme,
@@ -154,7 +155,8 @@ describe("Órbita Virtual: magic bytes y temas personalizables", () => {
   });
 
   it("normaliza temas personalizados y aplica valores seguros ante entradas desconocidas", () => {
-    assert.equal(BANNER_PRESETS.length, 12);
+    assert.equal(CLASSIC_BANNER_PRESETS.length, 12);
+    assert.equal(BANNER_PRESETS.length, 12 + 60);
     assert.equal(ACCENT_TONES.length, 14);
     assert.equal(COURSE_ICONS.length, 20);
 
@@ -192,5 +194,17 @@ describe("Órbita Virtual: magic bytes y temas personalizables", () => {
     assert.equal(normalizeCustomHex("#ff00aa"), "#FF00AA");
     assert.equal(normalizeCustomHex("red"), null);
     assert.match(buildCustomColorGradient("#FFFFFF"), /^linear-gradient\(125deg,/);
+  });
+});
+
+describe("groupResources", () => {
+  it("une imágenes consecutivas y respeta el orden", async () => {
+    const { groupResources } = await import("./resource-groups");
+    const r = (id: string, type: string, hasFile = true) => ({ id, type, hasFile });
+    const groups = groupResources([r("a", "PDF"), r("b", "IMAGE"), r("c", "IMAGE"), r("d", "LINK", false), r("e", "IMAGE")]);
+    assert.deepEqual(
+      groups.map((g) => (g.kind === "gallery" ? g.images.map((i) => i.id).join("") : g.resource.id)),
+      ["a", "bc", "d", "e"],
+    );
   });
 });

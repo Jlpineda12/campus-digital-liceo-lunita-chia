@@ -22,6 +22,7 @@ import {
   submissions,
   users,
 } from "@/db/schema";
+import type { ResourceType } from "@/db/schema/aula";
 import type { LevelCode } from "@/modules/core/academic-structure/constants";
 import { getGuardianChildren, getStudentPlacement } from "@/modules/core/academic-structure/queries";
 import type { StheamiPillar } from "@/modules/core/academic-structure/stheami";
@@ -474,10 +475,12 @@ export interface CourseWorkspaceUnit {
   description: string;
   resources: Array<{
     id: string;
-    type: "PDF" | "VIDEO" | "LINK" | "RICH_TEXT";
+    type: ResourceType;
     title: string;
     contentTextOrUrl: string;
     hasFile: boolean;
+    /** Solo la extensión del archivo privado (pdf, png, docx…); nunca la clave de almacenamiento. */
+    fileExt: string | null;
     fileSizeBytes: number | null;
     viewed: boolean;
   }>;
@@ -738,6 +741,7 @@ export async function getCourseWorkspace(
           title: r.title,
           contentTextOrUrl: r.contentTextOrUrl,
           hasFile: Boolean(r.storageKey),
+          fileExt: r.storageKey?.split(".").pop() ?? null,
           fileSizeBytes: r.fileSizeBytes,
           viewed: viewedSet.has(r.id),
         })),

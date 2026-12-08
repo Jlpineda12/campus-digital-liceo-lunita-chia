@@ -12,9 +12,10 @@ import {
 import { resolveCourseAccess } from "@/modules/aula/access";
 import { readPrivateAulaFile } from "@/modules/aula/storage";
 import { getSession } from "@/modules/core/auth/session";
+import { PRIVATE_FILE_CSP } from "@/modules/core/security/csp";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const ALLOWED_TYPES = new Set(["recurso", "entrega", "banner", "quiz-imagen"]);
+const ALLOWED_TYPES = new Set(["recurso", "entrega", "banner", "quiz-imagen", "quiz-audio"]);
 
 function safeDownloadFilename(title: string, ext: string): string {
   const base = title
@@ -32,6 +33,10 @@ function safeDownloadFilename(title: string, ext: string): string {
  * - `entrega`: adjuntos de tareas de estudiantes (anti-IDOR por matrícula)
  * - `banner`: portada personalizada de curso subida por el docente
  * - `quiz-imagen`: imagen de apoyo / ejercicio en una pregunta de cuestionario
+ * - `quiz-audio`: audio de una pregunta (listening). Responde rangos (206) porque
+ *   Safari los exige para reproducir audio.
+ *
+ * Estudiantes y familias solo ven material y cuestionarios publicados.
  */
 export async function GET(request: NextRequest) {
   const session = await getSession();
@@ -49,13 +54,15 @@ export async function GET(request: NextRequest) {
 
   let storageKey: string | null = null;
   let title = "documento";
-  let isImageAsset = false;
+  let isMediaAsset = false;
 
   if (tipo === "recurso") {
     const [row] = await db
       .select({
         storageKey: learningResources.storageKey,
         title: learningResources.title,
+        isPublished: learningResources.isPublished,
+        type: learningResources.type,
         courseAssignmentId: courseUnits.courseAssignmentId,
       })
       .from(learningResources)
@@ -71,9 +78,13 @@ export async function GET(request: NextRequest) {
     if (!access) {
       return NextResponse.json({ error: "Sin acceso a este curso." }, { status: 403 });
     }
+    if (!row.isPublished && !access.canManage) {
+      return NextResponse.json({ error: "Archivo no encontrado." }, { status: 404 });
+    }
 
     storageKey = row.storageKey;
     title = row.title;
+    isMediaAsset = row.type === "IMAGE";
   } else if (tipo === "entrega") {
     const [row] = await db
       .select({
@@ -122,12 +133,15 @@ export async function GET(request: NextRequest) {
 
     storageKey = row.bannerImageKey;
     title = `portada-${access.course.subjectName}`;
-    isImageAsset = true;
+    isMediaAsset = true;
   } else {
-    // tipo === "quiz-imagen"
+    // tipo === "quiz-imagen" | "quiz-audio"
+    const isAudio = tipo === "quiz-audio";
     const [row] = await db
       .select({
         imageStorageKey: quizQuestions.imageStorageKey,
+        audioStorageKey: quizQuestions.audioStorageKey,
+        isPublished: activities.isPublished,
         courseAssignmentId: courseUnits.courseAssignmentId,
       })
       .from(quizQuestions)
@@ -136,18 +150,22 @@ export async function GET(request: NextRequest) {
       .where(eq(quizQuestions.id, id))
       .limit(1);
 
-    if (!row?.imageStorageKey) {
-      return NextResponse.json({ error: "Imagen del ejercicio no encontrada." }, { status: 404 });
+    const key = isAudio ? row?.audioStorageKey : row?.imageStorageKey;
+    if (!row || !key) {
+      return NextResponse.json({ error: "Archivo del ejercicio no encontrado." }, { status: 404 });
     }
 
     const access = await resolveCourseAccess(session.user, row.courseAssignmentId);
     if (!access) {
       return NextResponse.json({ error: "Sin acceso a este curso." }, { status: 403 });
     }
+    if (!row.isPublished && !access.canManage) {
+      return NextResponse.json({ error: "Archivo del ejercicio no encontrado." }, { status: 404 });
+    }
 
-    storageKey = row.imageStorageKey;
-    title = `ejercicio-quiz-${id.slice(0, 8)}`;
-    isImageAsset = true;
+    storageKey = key;
+    title = `${isAudio ? "audio" : "ejercicio"}-quiz-${id.slice(0, 8)}`;
+    isMediaAsset = true;
   }
 
   const file = await readPrivateAulaFile(storageKey);
@@ -156,15 +174,49 @@ export async function GET(request: NextRequest) {
   }
 
   const filename = safeDownloadFilename(title, file.ext);
+  // Word, Excel y PowerPoint no se pueden mostrar en el navegador: siempre se descargan.
+  const forceDownload = download || ["docx", "xlsx", "pptx"].includes(file.ext);
+  const headers: Record<string, string> = {
+    "Content-Type": file.mime,
+    "Content-Disposition": `${forceDownload ? "attachment" : "inline"}; filename="${filename}"`,
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": PRIVATE_FILE_CSP,
+    "Cache-Control": isMediaAsset ? "private, max-age=300" : "private, no-store",
+    "Accept-Ranges": "bytes",
+  };
+
+  const total = file.buffer.length;
+  const range = parseByteRange(request.headers.get("range"), total);
+  if (range === "invalid") {
+    return new NextResponse(null, { status: 416, headers: { ...headers, "Content-Range": `bytes */${total}` } });
+  }
+  if (range) {
+    const chunk = file.buffer.subarray(range.start, range.end + 1);
+    return new NextResponse(new Uint8Array(chunk), {
+      status: 206,
+      headers: { ...headers, "Content-Length": String(chunk.length), "Content-Range": `bytes ${range.start}-${range.end}/${total}` },
+    });
+  }
   return new NextResponse(new Uint8Array(file.buffer), {
     status: 200,
-    headers: {
-      "Content-Type": file.mime,
-      "Content-Disposition": `${download ? "attachment" : "inline"}; filename="${filename}"`,
-      "Content-Length": String(file.buffer.length),
-      "X-Content-Type-Options": "nosniff",
-      "Content-Security-Policy": "default-src 'none'; sandbox",
-      "Cache-Control": isImageAsset ? "private, max-age=300" : "private, no-store",
-    },
+    headers: { ...headers, "Content-Length": String(total) },
   });
+}
+
+/** Un solo rango `bytes=a-b` (o `a-`, `-n`). Varios rangos se ignoran y se sirve todo. */
+function parseByteRange(header: string | null, total: number): { start: number; end: number } | "invalid" | null {
+  const m = header?.match(/^bytes=(\d*)-(\d*)$/);
+  if (!m || (!m[1] && !m[2])) return null;
+  let start: number;
+  let end: number;
+  if (!m[1]) {
+    const suffix = Number(m[2]);
+    start = Math.max(0, total - suffix);
+    end = total - 1;
+  } else {
+    start = Number(m[1]);
+    end = m[2] ? Math.min(Number(m[2]), total - 1) : total - 1;
+  }
+  if (start >= total || start > end) return "invalid";
+  return { start, end };
 }

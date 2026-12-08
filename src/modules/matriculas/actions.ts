@@ -1,6 +1,6 @@
 "use server";
 
-import { and, count, eq } from "drizzle-orm";
+import { and, count, eq, sql } from "drizzle-orm";
 import { refresh } from "next/cache";
 import { z } from "zod";
 import { db } from "@/db";
@@ -47,22 +47,28 @@ import {
   guardPublicUpload,
   PUBLIC_LOOKUP_BLOCKED_MESSAGE,
   PUBLIC_UPLOAD_BLOCKED_MESSAGE,
+  publicLookupKeyForDocument,
   recordFailedPublicLookup,
   recordPublicUpload,
 } from "./public-guard";
 import { sanitizeAulaText } from "@/modules/aula/sanitize";
 import {
   ADMISSION_DOC_KEYS,
+  ADMISSION_DOCUMENTS,
   calculateAdmissionFees,
   ENROLLMENT_TYPES,
+  ESSENTIAL_ADMISSION_DOC_KEYS,
   generateTrackingCode,
 } from "./catalog";
+import type { AdmissionDocDelivery } from "@/db/schema/matriculas";
 import { readSimatFields } from "./simat-schema";
-import { savePrivateAdmissionFile } from "./storage";
+import { deletePrivateAdmissionFile, savePrivateAdmissionFile } from "./storage";
 
 export interface AdmissionActionState {
   status: "idle" | "success" | "error";
   message?: string;
+  /** Campo del formulario que originó el error (para señalarlo junto al campo). */
+  field?: string;
   trackingCode?: string;
   guardianDocNumber?: string;
   /** Resultado de la verificación de descuentos al radicar. */
@@ -86,21 +92,52 @@ export interface AdmissionActionState {
 const createAdmissionSchema = z.object({
   applicationType: z.enum(ENROLLMENT_TYPES),
   targetGradeId: z.uuid({ error: "Selecciona el grado al que aspiras." }),
-  studentFirstName: z.string({ error: "Ingresa los nombres del estudiante." }).trim().min(2).max(80),
-  studentLastName: z.string({ error: "Ingresa los apellidos del estudiante." }).trim().min(2).max(80),
+  studentFirstName: z
+    .string({ error: "Ingresa los nombres del estudiante." })
+    .trim()
+    .min(2, "Escribe los nombres del estudiante (mínimo 2 letras).")
+    .max(80, "Los nombres del estudiante son demasiado largos (máximo 80 caracteres)."),
+  studentLastName: z
+    .string({ error: "Ingresa los apellidos del estudiante." })
+    .trim()
+    .min(2, "Escribe los apellidos del estudiante (mínimo 2 letras).")
+    .max(80, "Los apellidos del estudiante son demasiado largos (máximo 80 caracteres)."),
   studentDocType: z.enum(DOCUMENT_TYPES),
-  studentDocNumber: z.string().trim().min(5, "Documento del estudiante inválido.").max(25),
+  studentDocNumber: z
+    .string()
+    .trim()
+    .min(5, "El documento del estudiante debe tener al menos 5 dígitos.")
+    .max(25, "El documento del estudiante es demasiado largo."),
   studentBirthDate: z.string().trim().optional().default(""),
-  studentEps: z.string().trim().max(80).optional().default(""),
-  studentBloodType: z.string().trim().max(10).optional().default(""),
-  previousSchool: z.string().trim().max(120).optional().default(""),
-  guardianFirstName: z.string({ error: "Ingresa los nombres del acudiente." }).trim().min(2).max(80),
-  guardianLastName: z.string({ error: "Ingresa los apellidos del acudiente." }).trim().min(2).max(80),
+  studentEps: z.string().trim().max(80, "El nombre de la EPS es demasiado largo.").optional().default(""),
+  studentBloodType: z.string().trim().max(10, "Escribe el grupo sanguíneo así: O+, A−, AB+…").optional().default(""),
+  previousSchool: z.string().trim().max(120, "El nombre del colegio anterior es demasiado largo.").optional().default(""),
+  guardianFirstName: z
+    .string({ error: "Ingresa los nombres del acudiente." })
+    .trim()
+    .min(2, "Escribe los nombres del acudiente (mínimo 2 letras).")
+    .max(80, "Los nombres del acudiente son demasiado largos (máximo 80 caracteres)."),
+  guardianLastName: z
+    .string({ error: "Ingresa los apellidos del acudiente." })
+    .trim()
+    .min(2, "Escribe los apellidos del acudiente (mínimo 2 letras).")
+    .max(80, "Los apellidos del acudiente son demasiado largos (máximo 80 caracteres)."),
   guardianDocType: z.enum(DOCUMENT_TYPES),
-  guardianDocNumber: z.string().trim().min(5, "Documento del acudiente inválido.").max(25),
-  guardianEmail: z.email({ error: "Ingresa un correo electrónico válido." }).trim().toLowerCase(),
-  guardianPhone: z.string().trim().min(7, "Ingresa un teléfono de contacto válido.").max(25),
-  address: z.string().trim().max(180).optional().default(""),
+  guardianDocNumber: z
+    .string()
+    .trim()
+    .min(5, "El documento del acudiente debe tener al menos 5 dígitos.")
+    .max(25, "El documento del acudiente es demasiado largo."),
+  guardianEmail: z
+    .email({ error: "Escribe un correo válido, por ejemplo nombre@correo.com." })
+    .trim()
+    .toLowerCase(),
+  guardianPhone: z
+    .string()
+    .trim()
+    .min(7, "Escribe un celular de contacto válido (mínimo 7 dígitos).")
+    .max(25, "El celular de contacto es demasiado largo."),
+  address: z.string().trim().max(180, "La dirección es demasiado larga (máximo 180 caracteres).").optional().default(""),
   /** La familia declara tener hijos en el colegio; el servidor lo verifica. */
   claimsSibling: z.boolean().default(false),
   siblingDocNumber: z.string().trim().max(25).optional().default(""),
@@ -138,13 +175,23 @@ export async function createAdmissionApplicationAction(
   });
 
   if (!parsed.success) {
-    return { status: "error", message: parsed.error.issues[0]?.message ?? "Revisa los datos del formulario." };
+    const issue = parsed.error.issues[0];
+    return {
+      status: "error",
+      message: issue?.message ?? "Revisa los datos del formulario.",
+      field: typeof issue?.path[0] === "string" ? issue.path[0] : undefined,
+    };
   }
   const input = parsed.data;
   // Variables de caracterización SIMAT (opcionales al radicar; Secretaría completa lo que falte).
   const simat = readSimatFields(formData);
   if (!simat.success) {
-    return { status: "error", message: simat.error.issues[0]?.message ?? "Revisa los datos para el SIMAT." };
+    const issue = simat.error.issues[0];
+    return {
+      status: "error",
+      message: issue?.message ?? "Revisa los datos para el SIMAT.",
+      field: typeof issue?.path[0] === "string" ? issue.path[0] : undefined,
+    };
   }
 
   const [gradeRow] = await db
@@ -154,7 +201,7 @@ export async function createAdmissionApplicationAction(
     .where(eq(grades.id, input.targetGradeId))
     .limit(1);
   if (!gradeRow) {
-    return { status: "error", message: "El grado seleccionado no es válido." };
+    return { status: "error", message: "El grado seleccionado no es válido.", field: "targetGradeId" };
   }
 
   const session = await getSession();
@@ -172,7 +219,11 @@ export async function createAdmissionApplicationAction(
   }
   if (!siblingCheck && input.claimsSibling) {
     if (input.siblingDocNumber.length < 5) {
-      return { status: "error", message: "Escribe el número de documento del hermano(a) que estudia en el Liceo." };
+      return {
+        status: "error",
+        message: "Escribe el número de documento del hermano(a) que estudia en el Liceo.",
+        field: "siblingDocNumber",
+      };
     }
     siblingCheck = await verifySiblingClaim({
       guardianDocNumber: input.guardianDocNumber,
@@ -185,86 +236,142 @@ export async function createAdmissionApplicationAction(
   const discounts = effectiveDiscounts({ earlyBird, sibling: siblingStatus });
   const fees = calculateAdmissionFees({ levelCode: gradeRow.levelCode, ...discounts });
 
+  // Documentos esenciales (identidad del estudiante y del acudiente): se adjuntan al radicar.
+  // Los demás no bloquean: la familia elige «lo subo después» o «lo entrego en físico».
+  const docLabel = (docKey: string) => ADMISSION_DOCUMENTS.find((d) => d.key === docKey)?.label ?? "el documento";
+  const essentialFiles: Array<{ docKey: string; file: File }> = [];
+  for (const docKey of ESSENTIAL_ADMISSION_DOC_KEYS) {
+    const raw = formData.get(`doc_${docKey}`);
+    if (!(raw instanceof File) || raw.size === 0) {
+      return {
+        status: "error",
+        message: `Adjunta «${docLabel(docKey)}» (PDF o foto, máximo 5 MB).`,
+        field: `doc_${docKey}`,
+      };
+    }
+    essentialFiles.push({ docKey, file: raw });
+  }
+  const deliveryFor = (docKey: string): AdmissionDocDelivery =>
+    formData.get(`delivery_${docKey}`) === "PHYSICAL" ? "PHYSICAL" : "ONLINE";
+
   const { ip } = await getRequestMeta();
+  if (!(await guardPublicUpload(publicLookupKeyForDocument(input.guardianDocNumber), ip))) {
+    return { status: "error", message: PUBLIC_UPLOAD_BLOCKED_MESSAGE };
+  }
+  const storedEssentials = new Map<string, { storageKey: string; sizeBytes: number; originalName: string }>();
+  for (const { docKey, file } of essentialFiles) {
+    const stored = await savePrivateAdmissionFile(file);
+    if (!stored.ok) {
+      await Promise.all([...storedEssentials.values()].map((s) => deletePrivateAdmissionFile(s.storageKey)));
+      return { status: "error", message: `«${docLabel(docKey)}»: ${stored.message}`, field: `doc_${docKey}` };
+    }
+    storedEssentials.set(docKey, stored);
+  }
+
   const trackingCode = generateTrackingCode(2027);
   const birthDate = /^\d{4}-\d{2}-\d{2}$/.test(input.studentBirthDate) ? input.studentBirthDate : null;
 
-  await db.transaction(async (tx) => {
-    const [existingStudent] = await tx
-      .select({ id: users.id })
-      .from(users)
-      .where(eq(users.documentNumber, input.studentDocNumber))
-      .limit(1);
+  const submittedAt = new Date();
+  let createdId: string;
+  try {
+    createdId = await db.transaction(async (tx) => {
+      const [existingStudent] = await tx
+        .select({ id: users.id })
+        .from(users)
+        .where(eq(users.documentNumber, input.studentDocNumber))
+        .limit(1);
 
-    const [created] = await tx
-      .insert(admissionApplications)
-      .values({
-        trackingCode,
-        targetYear: 2027,
-        applicationType: input.applicationType,
-        status: "SUBMITTED",
-        targetGradeId: gradeRow.id,
-        existingStudentId: existingStudent?.id ?? null,
-        existingGuardianId: session?.user.role === "GUARDIAN" ? session.user.id : null,
-        studentFirstName: sanitizeAulaText(input.studentFirstName),
-        studentLastName: sanitizeAulaText(input.studentLastName),
-        studentDocType: input.studentDocType,
-        studentDocNumber: input.studentDocNumber,
-        studentBirthDate: birthDate,
-        studentEps: sanitizeAulaText(input.studentEps),
-        studentBloodType: sanitizeAulaText(input.studentBloodType).toUpperCase().slice(0, 6),
-        previousSchool: sanitizeAulaText(input.previousSchool),
-        ...simat.data,
-        guardianFirstName: sanitizeAulaText(input.guardianFirstName),
-        guardianLastName: sanitizeAulaText(input.guardianLastName),
-        guardianDocType: input.guardianDocType,
-        guardianDocNumber: input.guardianDocNumber,
-        guardianEmail: input.guardianEmail,
-        guardianPhone: sanitizeAulaText(input.guardianPhone),
-        address: sanitizeAulaText(input.address),
-        earlyBirdStatus: earlyBird,
-        siblingClaimStatus: siblingStatus,
-        siblingReferenceDoc: input.claimsSibling ? input.siblingDocNumber || null : null,
-        siblingVerificationNote: siblingCheck?.note ?? null,
-        hasSiblingDiscount: discounts.hasSiblingDiscount,
-        hasEarlyBirdDiscount: discounts.hasEarlyBirdDiscount,
-        estimatedEnrollmentCop: fees.enrollmentFinal,
-        estimatedMonthlyCop: fees.monthlyFinal,
-        habeasDataAcceptedAt: new Date(),
-        habeasDataIp: ip,
-        habeasDataVersion: "2026-v1",
-      })
-      .returning({ id: admissionApplications.id });
-
-    await tx.insert(enrollmentDocuments).values(
-      ADMISSION_DOC_KEYS.map((docKey) => ({
-        applicationId: created!.id,
-        docKey,
-        status: "PENDING" as const,
-      })),
-    );
-
-    await recordAudit(
-      {
-        actorUserId: session?.user.id ?? null,
-        action: "ADMISSION_SUBMITTED",
-        entityType: "admission_application",
-        entityId: created!.id,
-        after: {
+      const [created] = await tx
+        .insert(admissionApplications)
+        .values({
           trackingCode,
+          targetYear: 2027,
           applicationType: input.applicationType,
+          status: "SUBMITTED",
           targetGradeId: gradeRow.id,
+          existingStudentId: existingStudent?.id ?? null,
+          existingGuardianId: session?.user.role === "GUARDIAN" ? session.user.id : null,
+          studentFirstName: sanitizeAulaText(input.studentFirstName),
+          studentLastName: sanitizeAulaText(input.studentLastName),
+          studentDocType: input.studentDocType,
+          studentDocNumber: input.studentDocNumber,
+          studentBirthDate: birthDate,
+          studentEps: sanitizeAulaText(input.studentEps),
+          studentBloodType: sanitizeAulaText(input.studentBloodType).toUpperCase().slice(0, 6),
+          previousSchool: sanitizeAulaText(input.previousSchool),
+          ...simat.data,
+          guardianFirstName: sanitizeAulaText(input.guardianFirstName),
+          guardianLastName: sanitizeAulaText(input.guardianLastName),
+          guardianDocType: input.guardianDocType,
+          guardianDocNumber: input.guardianDocNumber,
+          guardianEmail: input.guardianEmail,
+          guardianPhone: sanitizeAulaText(input.guardianPhone),
+          address: sanitizeAulaText(input.address),
+          earlyBirdStatus: earlyBird,
+          siblingClaimStatus: siblingStatus,
+          siblingReferenceDoc: input.claimsSibling ? input.siblingDocNumber || null : null,
+          siblingVerificationNote: siblingCheck?.note ?? null,
+          hasSiblingDiscount: discounts.hasSiblingDiscount,
+          hasEarlyBirdDiscount: discounts.hasEarlyBirdDiscount,
+          estimatedEnrollmentCop: fees.enrollmentFinal,
+          estimatedMonthlyCop: fees.monthlyFinal,
+          habeasDataAcceptedAt: new Date(),
+          habeasDataIp: ip,
+          habeasDataVersion: "2026-v1",
+        })
+        .returning({ id: admissionApplications.id });
+
+      await tx.insert(enrollmentDocuments).values(
+        ADMISSION_DOC_KEYS.map((docKey) => {
+          const stored = storedEssentials.get(docKey);
+          return stored
+            ? {
+                applicationId: created!.id,
+                docKey,
+                status: "UPLOADED" as const,
+                delivery: "ONLINE" as const,
+                storageKey: stored.storageKey,
+                originalFileName: stored.originalName,
+                fileSizeBytes: stored.sizeBytes,
+                uploadedAt: submittedAt,
+              }
+            : { applicationId: created!.id, docKey, status: "PENDING" as const, delivery: deliveryFor(docKey) };
+        }),
+      );
+
+      await recordAudit(
+        {
+          actorUserId: session?.user.id ?? null,
+          action: "ADMISSION_SUBMITTED",
+          entityType: "admission_application",
+          entityId: created!.id,
+          after: {
+            trackingCode,
+            applicationType: input.applicationType,
+            targetGradeId: gradeRow.id,
+            physicalDocs: ADMISSION_DOC_KEYS.filter((k) => !storedEssentials.has(k) && deliveryFor(k) === "PHYSICAL"),
+          },
+          ipAddress: ip,
         },
-        ipAddress: ip,
-      },
-      tx,
-    );
-  });
+        tx,
+      );
+      return created!.id;
+    });
+  } catch (error) {
+    // Sin solicitud no se conservan copias de los documentos de identidad (Ley 1581).
+    await Promise.all([...storedEssentials.values()].map((s) => deletePrivateAdmissionFile(s.storageKey)));
+    throw error;
+  }
+  await Promise.all(
+    [...storedEssentials.entries()].map(([docKey, s]) =>
+      recordPublicUpload(createdId, ip, { kind: "doc", docKey, sizeBytes: s.sizeBytes }),
+    ),
+  );
 
   refresh();
   return {
     status: "success",
-    message: `¡Solicitud radicada! Guarda tu código ${trackingCode} para subir los 8 documentos y consultar avances.`,
+    message: `¡Solicitud radicada! Guarda tu código ${trackingCode}: con él subes los documentos que faltan y consultas el avance.`,
     trackingCode,
     guardianDocNumber: input.guardianDocNumber,
     benefits: { earlyBird, sibling: siblingStatus },
@@ -354,6 +461,87 @@ export async function uploadAdmissionDocumentAction(
 
   refresh();
   return { status: "success", message: "Documento cargado en almacenamiento seguro para revisión de Secretaría." };
+}
+
+/**
+ * La familia cambia cómo entregará un documento no esencial: «lo subo después»
+ * (ONLINE) o «lo entrego en físico» (PHYSICAL). Se autoriza igual que la carga
+ * de archivos (radicado + documento del acudiente, con límite de intentos).
+ */
+export async function setAdmissionDocDeliveryAction(
+  _prev: AdmissionActionState,
+  formData: FormData,
+): Promise<AdmissionActionState> {
+  const trackingCode = (formText(formData, "trackingCode") ?? "").trim().toUpperCase();
+  const guardianDocNumber = normalizeDocumentNumber(formText(formData, "guardianDocNumber") ?? "");
+  const docKey = formText(formData, "docKey") ?? "";
+  const delivery = formText(formData, "delivery");
+
+  if (
+    !trackingCode ||
+    guardianDocNumber.length < 5 ||
+    !ADMISSION_DOC_KEYS.includes(docKey) ||
+    ESSENTIAL_ADMISSION_DOC_KEYS.includes(docKey) ||
+    (delivery !== "ONLINE" && delivery !== "PHYSICAL")
+  ) {
+    return { status: "error", message: "No pudimos cambiar la forma de entrega de ese documento." };
+  }
+
+  const { ip } = await getRequestMeta();
+  if (!(await guardPublicLookup(trackingCode, ip))) {
+    return { status: "error", message: PUBLIC_LOOKUP_BLOCKED_MESSAGE };
+  }
+  const [app] = await db
+    .select({ id: admissionApplications.id, status: admissionApplications.status })
+    .from(admissionApplications)
+    .where(
+      and(
+        eq(admissionApplications.trackingCode, trackingCode),
+        eq(admissionApplications.guardianDocNumber, guardianDocNumber),
+      ),
+    )
+    .limit(1);
+  if (!app) {
+    await recordFailedPublicLookup(trackingCode, ip, "entrega");
+    return { status: "error", message: "No encontramos una solicitud con esos datos." };
+  }
+  if (app.status === "ENROLLED" || app.status === "REJECTED") {
+    return { status: "error", message: "Esta solicitud ya fue cerrada." };
+  }
+
+  const updated = await db
+    .update(enrollmentDocuments)
+    .set({ delivery })
+    .where(
+      and(
+        eq(enrollmentDocuments.applicationId, app.id),
+        eq(enrollmentDocuments.docKey, docKey),
+        // Un documento ya aprobado no cambia de canal.
+        sql`${enrollmentDocuments.status} <> 'APPROVED'`,
+      ),
+    )
+    .returning({ id: enrollmentDocuments.id });
+  if (updated.length === 0) {
+    return { status: "error", message: "Ese documento ya fue aprobado por Secretaría." };
+  }
+
+  await recordAudit({
+    actorUserId: null,
+    action: "ADMISSION_DOC_DELIVERY_CHANGED",
+    entityType: "enrollment_document",
+    entityId: updated[0]!.id,
+    after: { docKey, delivery },
+    ipAddress: ip,
+  });
+
+  refresh();
+  return {
+    status: "success",
+    message:
+      delivery === "PHYSICAL"
+        ? "Listo: Secretaría sabrá que lo llevarás en físico."
+        : "Listo: podrás subirlo aquí cuando lo tengas.",
+  };
 }
 
 /** Registra referencia y comprobante de pago de matrícula (Paso 4 de `/matriculas`). */

@@ -1,13 +1,18 @@
 "use client";
 
-import { ArrowDown, ArrowUp, Check, ImagePlus, Plus, Trash2, X } from "lucide-react";
-import { useId, useRef, useState, useTransition } from "react";
+import { ArrowDown, ArrowUp, Check, CheckSquare, Headphones, ImagePlus, PenLine, Plus, Trash2, X } from "lucide-react";
+import { useId, useMemo, useRef, useState, useTransition } from "react";
 import { pillButtonClass } from "@/components/ui/PillButton";
 import { emitToast } from "@/components/ui/ToastViewport";
 import type { QuestionType } from "@/db/schema/aula";
 import { addQuizQuestionAction } from "@/modules/aula/quizzes/actions";
 import { QUESTION_TYPE_HINTS, QUESTION_TYPE_LABELS } from "@/modules/aula/quizzes/engine";
-import { OPTION_LETTERS } from "./QuestionInput";
+import { hasMath } from "@/modules/aula/quizzes/math";
+import type { PlayerQuestion } from "@/modules/aula/quizzes/queries";
+import { FormulaToolbar } from "./FormulaToolbar";
+import { MathText } from "./MathText";
+import { OPTION_LETTERS, QuestionInput } from "./QuestionInput";
+import "./quiz-stage.css";
 
 interface Opt {
   id: string;
@@ -20,19 +25,30 @@ interface Pair {
   right: string;
 }
 
-const TYPE_ORDER: QuestionType[] = [
-  "SINGLE_CHOICE",
-  "MULTI_CHOICE",
-  "TRUE_FALSE",
-  "SHORT_TEXT",
-  "NUMERIC",
-  "FILL_BLANK",
-  "MATCHING",
-  "ORDERING",
-  "ESSAY",
+/** Tipos agrupados como los piensa el docente: cerradas (nota automática) y abiertas. */
+const TYPE_GROUPS: Array<{ label: string; hint: string; Icon: typeof CheckSquare; types: QuestionType[] }> = [
+  {
+    label: "Cerradas",
+    hint: "El estudiante elige; nota automática.",
+    Icon: CheckSquare,
+    types: ["SINGLE_CHOICE", "MULTI_CHOICE", "TRUE_FALSE", "MATCHING", "ORDERING"],
+  },
+  {
+    label: "Respuesta escrita",
+    hint: "Escribe una respuesta exacta; nota automática.",
+    Icon: PenLine,
+    types: ["FILL_BLANK", "SHORT_TEXT", "NUMERIC"],
+  },
+  {
+    label: "Abierta",
+    hint: "Respuesta libre; la calificas tú.",
+    Icon: PenLine,
+    types: ["ESSAY"],
+  },
 ];
 
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
+const MAX_AUDIO_BYTES = 8 * 1024 * 1024;
 const newId = (prefix: string) => `${prefix}${crypto.randomUUID().replace(/-/g, "").slice(0, 10)}`;
 
 const emptyChoices = (): Opt[] => [
@@ -64,6 +80,8 @@ export function QuestionComposer({ courseAssignmentId, activityId, onDone }: { c
   const fid = useId();
   const formRef = useRef<HTMLFormElement>(null);
   const promptRef = useRef<HTMLTextAreaElement>(null);
+  /** Último campo de texto enfocado: destino de la barra de fórmulas e íconos. */
+  const lastFieldRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
   const [pending, startTransition] = useTransition();
 
   const [type, setType] = useState<QuestionType>("SINGLE_CHOICE");
@@ -77,6 +95,8 @@ export function QuestionComposer({ courseAssignmentId, activityId, onDone }: { c
   const [accepted, setAccepted] = useState("");
   const [essay, setEssay] = useState({ minWords: "", guide: "" });
   const [preview, setPreview] = useState<string | null>(null);
+  const [audioPreview, setAudioPreview] = useState<string | null>(null);
+  const [previewAnswer, setPreviewAnswer] = useState<string[]>([]);
   const [saveToBank, setSaveToBank] = useState(true);
 
   function reset() {
@@ -92,6 +112,9 @@ export function QuestionComposer({ courseAssignmentId, activityId, onDone }: { c
     setEssay({ minWords: "", guide: "" });
     if (preview) URL.revokeObjectURL(preview);
     setPreview(null);
+    if (audioPreview) URL.revokeObjectURL(audioPreview);
+    setAudioPreview(null);
+    setPreviewAnswer([]);
     setSaveToBank(true);
   }
 
@@ -178,6 +201,30 @@ export function QuestionComposer({ courseAssignmentId, activityId, onDone }: { c
 
   const isChoice = type === "SINGLE_CHOICE" || type === "MULTI_CHOICE" || type === "TRUE_FALSE";
 
+  // Vista previa tal como la verá el estudiante (fichas grandes, fórmulas e íconos).
+  const previewQuestion = useMemo<PlayerQuestion | null>(() => {
+    if (!prompt.trim()) return null;
+    const options = isChoice ? choices.filter((o) => o.label.trim()) : type === "ORDERING" ? items.filter((i) => i.label.trim()) : [];
+    return {
+      id: "preview",
+      type,
+      prompt,
+      points: 1,
+      hasImage: false,
+      imageAlt: "",
+      hasAudio: false,
+      audioMaxPlays: 0,
+      shape: {
+        options: type === "MATCHING" ? pairs.filter((p) => p.left.trim()).map((p) => ({ id: p.leftId, label: p.left })) : options,
+        right: type === "MATCHING" ? pairs.filter((p) => p.right.trim()).map((p) => ({ id: p.rightId, label: p.right })) : [],
+        blanks: type === "FILL_BLANK" ? (prompt.match(/\[\[[^\]]+\]\]/g)?.length ?? 0) : 0,
+        unit: numeric.unit,
+        minWords: Number(essay.minWords) || 0,
+      },
+    };
+  }, [prompt, type, isChoice, choices, items, pairs, numeric.unit, essay.minWords]);
+  const showMathHint = hasMath(prompt) || choices.some((c) => hasMath(c.label));
+
   return (
     <form
       ref={formRef}
@@ -185,29 +232,45 @@ export function QuestionComposer({ courseAssignmentId, activityId, onDone }: { c
         e.preventDefault();
         submit(new FormData(e.currentTarget));
       }}
+      onFocusCapture={(e) => {
+        const t = e.target;
+        if ((t instanceof HTMLTextAreaElement || (t instanceof HTMLInputElement && t.type === "text")) && !t.readOnly) {
+          lastFieldRef.current = t;
+        }
+      }}
       className="card grid gap-5 bg-white"
     >
       <input type="hidden" name="courseAssignmentId" value={courseAssignmentId} />
       <input type="hidden" name="activityId" value={activityId} />
 
-      <fieldset>
-        <legend className="mb-2 text-xs font-bold text-navy">Tipo de pregunta</legend>
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-          {TYPE_ORDER.map((t) => (
-            <button
-              key={t}
-              type="button"
-              aria-pressed={type === t}
-              onClick={() => pickType(t)}
-              className={`rounded-control border px-3 py-2 text-left text-xs font-bold transition-colors ${
-                type === t ? "border-cobalt bg-sky-l/45 text-navy" : "border-line bg-white text-muted hover:border-sky-solid/60 hover:text-navy"
-              }`}
-            >
-              {QUESTION_TYPE_LABELS[t]}
-            </button>
+      <fieldset className="grid gap-3">
+        <legend className="mb-1 text-xs font-bold text-navy">Tipo de pregunta</legend>
+        <div className="grid gap-3 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1.1fr)_minmax(0,0.7fr)]">
+          {TYPE_GROUPS.map((g) => (
+            <div key={g.label} className="grid content-start gap-2 rounded-control border border-line bg-bg-2/60 p-2.5">
+              <p className="flex items-center gap-1.5 text-xs font-extrabold text-navy">
+                <g.Icon className="size-3.5 text-cobalt" aria-hidden /> {g.label}
+                <span className="font-semibold text-muted">· {g.hint}</span>
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {g.types.map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    aria-pressed={type === t}
+                    onClick={() => pickType(t)}
+                    className={`min-h-9 rounded-control border px-3 py-1.5 text-left text-xs font-bold transition-colors ${
+                      type === t ? "border-cobalt bg-sky-l/45 text-navy" : "border-line bg-white text-muted hover:border-sky-solid/60 hover:text-navy"
+                    }`}
+                  >
+                    {QUESTION_TYPE_LABELS[t]}
+                  </button>
+                ))}
+              </div>
+            </div>
           ))}
         </div>
-        <p className="mt-2 text-xs text-muted">{QUESTION_TYPE_HINTS[type]}</p>
+        <p className="text-xs text-muted">{QUESTION_TYPE_HINTS[type]}</p>
       </fieldset>
 
       <div className="grid gap-1.5">
@@ -223,7 +286,10 @@ export function QuestionComposer({ courseAssignmentId, activityId, onDone }: { c
         </div>
         <textarea
           id={`${fid}-p`}
-          ref={promptRef}
+          ref={(el) => {
+            promptRef.current = el;
+            if (el && !lastFieldRef.current) lastFieldRef.current = el;
+          }}
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
           rows={type === "FILL_BLANK" ? 4 : 3}
@@ -236,6 +302,7 @@ export function QuestionComposer({ courseAssignmentId, activityId, onDone }: { c
               : "Escribe la pregunta tal como la leerá el estudiante."
           }
         />
+        <FormulaToolbar targetRef={lastFieldRef} />
         {type === "FILL_BLANK" && (
           <p className="text-xs text-muted">
             Encierra cada respuesta entre <code className="rounded bg-cloud px-1">[[ ]]</code>. Separa variantes aceptadas con{" "}
@@ -589,6 +656,45 @@ export function QuestionComposer({ courseAssignmentId, activityId, onDone }: { c
 
       <div className="grid gap-3 rounded-control border border-dashed border-line-2 p-3 sm:grid-cols-[auto_minmax(0,1fr)] sm:items-center">
         <label className={`${pillButtonClass({ variant: "outline", size: "sm" })} cursor-pointer`}>
+          <Headphones aria-hidden /> {audioPreview ? "Cambiar audio" : "Audio (opcional)"}
+          <input
+            type="file"
+            name="questionAudio"
+            accept="audio/mpeg,audio/mp4,audio/x-m4a,audio/ogg,audio/wav,audio/webm"
+            className="sr-only"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (audioPreview) URL.revokeObjectURL(audioPreview);
+              if (!f) return setAudioPreview(null);
+              if (f.size > MAX_AUDIO_BYTES) {
+                emitToast({ title: "Audio muy pesado", description: "Máximo 8 MB (MP3, M4A, OGG, WAV o WebM).", tone: "error" });
+                e.target.value = "";
+                return setAudioPreview(null);
+              }
+              setAudioPreview(URL.createObjectURL(f));
+            }}
+          />
+        </label>
+        {audioPreview ? (
+          <div className="flex flex-wrap items-center gap-3">
+            <audio src={audioPreview} controls className="h-10 max-w-full flex-1" />
+            <label className="inline-flex items-center gap-2 text-xs font-bold text-navy">
+              Reproducciones
+              <select name="audioMaxPlays" defaultValue="2" className="input min-h-9 w-auto">
+                <option value="0">Sin límite</option>
+                <option value="1">1 vez</option>
+                <option value="2">2 veces</option>
+                <option value="3">3 veces</option>
+              </select>
+            </label>
+          </div>
+        ) : (
+          <p className="text-xs text-muted">Listening de inglés, dictados o canciones. Puedes limitar cuántas veces se escucha.</p>
+        )}
+      </div>
+
+      <div className="grid gap-3 rounded-control border border-dashed border-line-2 p-3 sm:grid-cols-[auto_minmax(0,1fr)] sm:items-center">
+        <label className={`${pillButtonClass({ variant: "outline", size: "sm" })} cursor-pointer`}>
           <ImagePlus aria-hidden /> {preview ? "Cambiar imagen" : "Imagen (opcional)"}
           <input
             type="file"
@@ -618,6 +724,23 @@ export function QuestionComposer({ courseAssignmentId, activityId, onDone }: { c
           <p className="text-xs text-muted">Gráficas, mapas o ejercicios. Se guardan en privado, nunca en una carpeta pública.</p>
         )}
       </div>
+
+      {previewQuestion && (
+        <section aria-label="Vista previa para el estudiante" className="quiz-preview grid gap-3">
+          <p className="text-[0.7rem] font-extrabold tracking-wider text-white/80 uppercase">Así lo verá el estudiante</p>
+          <div className="quiz-stage__card">
+            <p className="quiz-prompt">
+              <MathText text={previewQuestion.prompt.replace(/\[\[([^\]|]+)[^\]]*\]\]/g, "____")} />
+            </p>
+          </div>
+          {type !== "FILL_BLANK" && (
+            <div className={isChoice ? "" : "quiz-stage__answers--panel"}>
+              <QuestionInput question={previewQuestion} value={previewAnswer} onChange={setPreviewAnswer} />
+            </div>
+          )}
+          {showMathHint && <p className="text-xs text-white/80">Las fórmulas se dibujan igual que en el cuestionario.</p>}
+        </section>
+      )}
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
         <div className="grid gap-1.5">

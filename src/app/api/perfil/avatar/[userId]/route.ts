@@ -4,6 +4,7 @@ import { db } from "@/db";
 import { users } from "@/db/schema";
 import { getSession } from "@/modules/core/auth/session";
 import { isValidAvatarKey, readPrivateAvatarFile } from "@/modules/core/profile/storage";
+import { PRIVATE_FILE_CSP } from "@/modules/core/security/csp";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -46,7 +47,7 @@ export async function GET(
       "Content-Type": file.mime,
       "Content-Length": String(file.buffer.length),
       "X-Content-Type-Options": "nosniff",
-      "Content-Security-Policy": "default-src 'none'; sandbox",
+      "Content-Security-Policy": PRIVATE_FILE_CSP,
       "Cache-Control": "private, max-age=300",
     },
   });

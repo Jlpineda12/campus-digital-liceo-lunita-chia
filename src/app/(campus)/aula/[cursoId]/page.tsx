@@ -17,7 +17,9 @@ import { CourseBuilderControls } from "@/components/aula/CourseBuilderControls";
 import { CourseForumPanel } from "@/components/aula/CourseForumPanel";
 import { CourseProgressPath } from "@/components/aula/CourseProgressPath";
 import { CourseThemeCustomizer } from "@/components/aula/CourseThemeCustomizer";
-import { ResourceItemRow } from "@/components/aula/ResourceItemRow";
+import { ResourceImageGallery, ResourceItemRow } from "@/components/aula/ResourceItemRow";
+import { groupResources } from "@/modules/aula/resource-groups";
+import { SubjectEmblemCard } from "@/components/aula/SubjectEmblems";
 import { PeriodTabs } from "@/components/siga/PeriodTabs";
 import { Chip } from "@/components/ui/Chip";
 import { cx } from "@/components/ui/cx";
@@ -25,6 +27,7 @@ import { PerformanceBadge } from "@/components/ui/PerformanceBadge";
 import { TactileCard } from "@/components/ui/TactileCard";
 import { resolveCourseAccess } from "@/modules/aula/access";
 import { getCourseWorkspace } from "@/modules/aula/queries";
+import { getCourseSubjectEmblems } from "@/modules/aula/subject-emblems-queries";
 import { getCurrentAcademicContext } from "@/modules/core/academic-structure/queries";
 import { requireSession } from "@/modules/core/auth/guards";
 import { stageForLevel } from "@/modules/core/dashboard/stage";
@@ -70,12 +73,25 @@ export default async function CursoWorkspacePage({
 
   const activeTab = single(sp.tab) === "avisos" ? "avisos" : "contenido";
 
-  const [workspace, scale] = await Promise.all([
+  const isFamily = actor.role === "STUDENT" || actor.role === "GUARDIAN";
+  const viewerEnrollmentId = isFamily ? access.viewerEnrollmentId : null;
+  const scalePromise = getScaleForYear(access.course.academicYearId);
+  const [workspace, scale, subjectEmblems] = await Promise.all([
     getCourseWorkspace(access, period.id),
-    getScaleForYear(access.course.academicYearId),
+    scalePromise,
+    // Emblemas de la materia: solo estudiante o acudiente con matrícula verificada en `resolveCourseAccess`.
+    viewerEnrollmentId
+      ? scalePromise.then((sc) =>
+          getCourseSubjectEmblems({
+            enrollmentId: viewerEnrollmentId,
+            courseAssignmentId: cursoId,
+            subjectName: access.course.subjectName,
+            superiorFrom: sc.superiorFrom,
+          }),
+        )
+      : Promise.resolve(null),
   ]);
 
-  const isFamily = actor.role === "STUDENT" || actor.role === "GUARDIAN";
   const stage = isFamily ? stageForLevel(workspace.levelCode) : undefined;
   const baseHref = `/aula/${cursoId}?periodo=${period.id}`;
   const isCompactLayout = workspace.theme.layoutStyle === "compact";
@@ -222,6 +238,17 @@ export default async function CursoWorkspacePage({
             </Link>
           )}
           <CourseProgressPath units={workspace.units} isFamily={isFamily} />
+          {subjectEmblems && (
+            <SubjectEmblemCard
+              set={subjectEmblems}
+              compact
+              title={
+                actor.role === "GUARDIAN" && access.viewerStudentName
+                  ? `Emblemas de ${access.viewerStudentName} en esta materia`
+                  : "Tus emblemas de esta materia"
+              }
+            />
+          )}
 
           <div className={isCompactLayout ? "grid gap-3" : "grid gap-5"}>
           {workspace.units.map((unit, idx) => {
@@ -238,14 +265,23 @@ export default async function CursoWorkspacePage({
                       Material de estudio ({unit.resources.length})
                     </h3>
                     <div className="grid gap-2">
-                      {unit.resources.map((res) => (
-                        <ResourceItemRow
-                          key={res.id}
-                          courseAssignmentId={cursoId}
-                          resource={res}
-                          canMarkViewed={access.canSubmit}
-                        />
-                      ))}
+                      {groupResources(unit.resources).map((group) =>
+                        group.kind === "gallery" ? (
+                          <ResourceImageGallery
+                            key={group.images[0]?.id}
+                            courseAssignmentId={cursoId}
+                            images={group.images}
+                            canMarkViewed={access.canSubmit}
+                          />
+                        ) : (
+                          <ResourceItemRow
+                            key={group.resource.id}
+                            courseAssignmentId={cursoId}
+                            resource={group.resource}
+                            canMarkViewed={access.canSubmit}
+                          />
+                        ),
+                      )}
                     </div>
                   </div>
                 )}

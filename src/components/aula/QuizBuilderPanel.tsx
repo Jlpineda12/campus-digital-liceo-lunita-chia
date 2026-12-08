@@ -24,6 +24,8 @@ import { saveQuestionToBankAction } from "@/modules/aula/quizzes/bank-actions";
 import { GRADE_POLICY_LABELS, isManualType, plainPrompt, QUESTION_TYPE_LABELS, type QuestionSpec } from "@/modules/aula/quizzes/engine";
 import type { BankItemView, TeacherQuestion, TeacherQuizData } from "@/modules/aula/quizzes/queries";
 import { OPTION_LETTERS } from "./quiz/QuestionInput";
+import { MathText } from "./quiz/MathText";
+import { mathToPlain } from "@/modules/aula/quizzes/math";
 import { QuestionComposer } from "./quiz/QuestionComposer";
 import { QuizSettingsForm } from "./quiz/QuizSettingsForm";
 import { AccommodationsPanel, BankPicker, EssayReviewPanel, ItemAnalysisPanel, ResultsPanel } from "./quiz/TeacherPanels";
@@ -46,11 +48,11 @@ function keySummary(spec: QuestionSpec | null): string {
     case "MULTI_CHOICE":
     case "TRUE_FALSE":
       return spec.options
-        .map((o, i) => (spec.correct.includes(o.id) ? `${OPTION_LETTERS[i]}. ${o.label}` : null))
+        .map((o, i) => (spec.correct.includes(o.id) ? `${OPTION_LETTERS[i]}. ${mathToPlain(o.label)}` : null))
         .filter(Boolean)
         .join(" · ");
     case "MATCHING":
-      return spec.left.map((l) => `${l.label} → ${spec.right.find((r) => r.id === spec.pairs[l.id])?.label ?? "?"}`).join(" · ");
+      return spec.left.map((l) => mathToPlain(`${l.label} → ${spec.right.find((r) => r.id === spec.pairs[l.id])?.label ?? "?"}`)).join(" · ");
     case "ORDERING":
       return spec.items.map((i) => i.label).join(" → ");
     case "FILL_BLANK":
@@ -149,7 +151,7 @@ function TeacherQuestionCard({
           {index + 1}
         </span>
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-bold whitespace-pre-line text-navy">{plainPrompt(question.prompt)}</p>
+          <p className="text-sm font-bold whitespace-pre-line text-navy"><MathText text={plainPrompt(question.prompt)} /></p>
           {key && (
             <p className={`mt-1 text-xs ${manual ? "text-purple-solid" : "text-green-solid"}`}>
               {manual ? "" : "✓ "}

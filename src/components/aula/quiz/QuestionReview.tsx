@@ -4,6 +4,7 @@ import { CheckCircle2, CircleDashed, MessageSquareText, XCircle } from "lucide-r
 import type { AnswerStatus, ManualGrade, QuestionResult } from "@/modules/aula/quizzes/engine";
 import type { ReviewQuestion } from "@/modules/aula/quizzes/queries";
 import { OPTION_LETTERS, QuestionPrompt } from "./QuestionInput";
+import { MathText } from "./MathText";
 
 const STATUS_META: Record<AnswerStatus, { label: string; cls: string }> = {
   correct: { label: "Correcta", cls: "bg-green-l text-green-solid" },
@@ -66,7 +67,7 @@ export function QuestionReview({
                 note={chosen && isRight ? "Tu respuesta · correcta" : isRight ? "Respuesta correcta" : chosen ? "Tu respuesta" : undefined}
               >
                 <strong className="mr-1.5 text-muted">{OPTION_LETTERS[i]}.</strong>
-                {o.label}
+                <MathText text={o.label} />
               </Row>
             );
           })}
@@ -85,7 +86,7 @@ export function QuestionReview({
             const ok = spec ? mine === right : null;
             return (
               <Row key={l.id} ok={ok} note={spec && !ok ? `Correcta: ${label(right)}` : undefined}>
-                <strong>{l.label}</strong> → {label(mine)}
+                <strong><MathText text={l.label} /></strong> → <MathText text={label(mine)} />
               </Row>
             );
           })}
@@ -106,7 +107,7 @@ export function QuestionReview({
               ) : (
                 answer.map((id, i) => (
                   <Row key={id} ok={canonical ? canonical[i] === id : null}>
-                    {i + 1}. {byId.get(id)}
+                    {i + 1}. <MathText text={byId.get(id) ?? ""} />
                   </Row>
                 ))
               )}
@@ -118,7 +119,7 @@ export function QuestionReview({
               <ol className="grid gap-1.5">
                 {canonical.map((id, i) => (
                   <Row key={id} ok={null}>
-                    {i + 1}. {byId.get(id)}
+                    {i + 1}. <MathText text={byId.get(id) ?? ""} />
                   </Row>
                 ))}
               </ol>

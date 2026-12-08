@@ -27,7 +27,7 @@ import { resolveCourseAccess } from "../access";
 import type { AulaActionState } from "../actions";
 import { createLinkedSieeColumn } from "../grade-sync/sync";
 import { sanitizeAulaText } from "../sanitize";
-import { MAX_IMAGE_FILE_BYTES, savePrivateAulaFile } from "../storage";
+import { AUDIO_MIMES, deletePrivateAulaFile, IMAGE_MIMES, MAX_AUDIO_FILE_BYTES, MAX_IMAGE_FILE_BYTES, savePrivateAulaFile } from "../storage";
 import { buildAttemptLayout, computeAttemptDeadline, isBeforeDeadline, specToStorage } from "./engine";
 import { validateQuestionInput } from "./question-schema";
 import {
@@ -101,6 +101,11 @@ const settingsSchema = z.object({
   timeLimitMinutes: z.coerce.number().int().min(0).max(240, "Máximo 240 minutos."),
   maxAttempts: z.coerce.number().int().min(1).max(5, "Máximo 5 intentos."),
   drawCount: z.coerce.number().int().min(0).max(200),
+  maxFocusLosses: z.coerce.number().int().min(0).max(20, "Máximo 20 salidas."),
+  secondsPerQuestion: z.coerce
+    .number()
+    .int()
+    .refine((n) => n === 0 || (n >= 10 && n <= 600), "El tiempo por pregunta va de 10 segundos a 10 minutos."),
   reviewMode: z.enum(QUIZ_REVIEW_MODES),
   gradePolicy: z.enum(QUIZ_GRADE_POLICIES),
   sieeDimension: z.enum(SIEE_DIMENSIONS).optional(),
@@ -117,6 +122,8 @@ function readSettings(formData: FormData) {
     timeLimitMinutes: formText(formData, "timeLimitMinutes") || "0",
     maxAttempts: formText(formData, "maxAttempts") || "1",
     drawCount: formText(formData, "drawCount") || "0",
+    maxFocusLosses: formText(formData, "maxFocusLosses") || "0",
+    secondsPerQuestion: formText(formData, "secondsPerQuestion") || "0",
     reviewMode: formText(formData, "reviewMode") || "IMMEDIATE",
     gradePolicy: formText(formData, "gradePolicy") || "BEST",
     sieeDimension: syncToSiga ? formText(formData, "sieeDimension") || undefined : undefined,
@@ -145,7 +152,9 @@ function readSettings(formData: FormData) {
       shuffleQuestions: checkbox(formData, "shuffleQuestions"),
       shuffleOptions: checkbox(formData, "shuffleOptions"),
       examMode: checkbox(formData, "examMode"),
-      allowReadAloud: checkbox(formData, "allowReadAloud"),
+      lockNavigation: checkbox(formData, "lockNavigation") || parsed.data.secondsPerQuestion > 0,
+      maxFocusLosses: parsed.data.maxFocusLosses > 0 ? parsed.data.maxFocusLosses : null,
+      secondsPerQuestion: parsed.data.secondsPerQuestion > 0 ? parsed.data.secondsPerQuestion : null,
       drawCount: parsed.data.drawCount > 0 ? parsed.data.drawCount : null,
     },
   };
@@ -161,7 +170,6 @@ export async function createQuizAction(_prev: AulaActionState, formData: FormDat
 
   // Valores por defecto razonables cuando el formulario rápido no envía todo.
   if (!formData.has("shuffleOptions")) formData.set("shuffleOptions", "on");
-  if (!formData.has("allowReadAloud")) formData.set("allowReadAloud", "on");
   if (!formData.get("timeLimitMinutes")) formData.set("timeLimitMinutes", "20");
   const s = readSettings(formData);
   if (!s.ok) return { status: "error", message: s.message };
@@ -205,7 +213,9 @@ export async function createQuizAction(_prev: AulaActionState, formData: FormDat
         drawCount: input.drawCount,
         reviewMode: input.reviewMode,
         examMode: input.examMode,
-        allowReadAloud: input.allowReadAloud,
+        lockNavigation: input.lockNavigation,
+        maxFocusLosses: input.maxFocusLosses,
+        secondsPerQuestion: input.secondsPerQuestion,
         gradePolicy: input.gradePolicy,
       });
 
@@ -297,7 +307,9 @@ export async function updateQuizSettingsAction(_prev: AulaActionState, formData:
         drawCount: input.drawCount,
         reviewMode: input.reviewMode,
         examMode: input.examMode,
-        allowReadAloud: input.allowReadAloud,
+        lockNavigation: input.lockNavigation,
+        maxFocusLosses: input.maxFocusLosses,
+        secondsPerQuestion: input.secondsPerQuestion,
         gradePolicy: input.gradePolicy,
         updatedAt: now,
       };
@@ -455,12 +467,28 @@ export async function addQuizQuestionAction(formData: FormData): Promise<AulaAct
     const stored = await savePrivateAulaFile({
       folder: "quiz-images",
       file: rawImage,
-      allowedMimes: ["image/png", "image/jpeg", "image/webp"],
+      allowedMimes: IMAGE_MIMES,
       maxBytes: MAX_IMAGE_FILE_BYTES,
     });
     if (!stored.ok) return { status: "error", message: stored.message };
     imageStorageKey = stored.storageKey;
   }
+  let audioStorageKey: string | null = null;
+  const rawAudio = formData.get("questionAudio");
+  if (rawAudio instanceof File && rawAudio.size > 0) {
+    const stored = await savePrivateAulaFile({
+      folder: "quiz-audio",
+      file: rawAudio,
+      allowedMimes: AUDIO_MIMES,
+      maxBytes: MAX_AUDIO_FILE_BYTES,
+    });
+    if (!stored.ok) {
+      await deletePrivateAulaFile(imageStorageKey);
+      return { status: "error", message: stored.message };
+    }
+    audioStorageKey = stored.storageKey;
+  }
+  const audioMaxPlays = audioStorageKey ? Math.min(10, Math.max(0, Number.parseInt(formText(formData, "audioMaxPlays") ?? "0", 10) || 0)) : 0;
   const imageAlt = sanitizeAulaText(formText(formData, "imageAlt") ?? "").slice(0, 240);
   const saveToBank = checkbox(formData, "saveToBank");
   const scope = saveToBank ? await courseBankScope(access.course.courseAssignmentId) : null;
@@ -481,6 +509,8 @@ export async function addQuizQuestionAction(formData: FormData): Promise<AulaAct
           promptSanitized: q.prompt,
           imageStorageKey,
           imageAlt,
+          audioStorageKey,
+          audioMaxPlays,
           optionsJson: storage.optionsJson,
           correctAnswerJson: storage.correctAnswerJson,
           points: q.points,
@@ -505,6 +535,8 @@ export async function addQuizQuestionAction(formData: FormData): Promise<AulaAct
         promptSanitized: q.prompt,
         imageStorageKey,
         imageAlt,
+        audioStorageKey,
+        audioMaxPlays,
         optionsJson: storage.optionsJson,
         correctAnswerJson: storage.correctAnswerJson,
         points: q.points,
@@ -522,7 +554,7 @@ export async function addQuizQuestionAction(formData: FormData): Promise<AulaAct
         action: "AULA_QUIZ_QUESTION_SAVED",
         entityType: "quiz_question",
         entityId: created!.id,
-        after: { activityId: quiz.id, questionType: q.spec.type, points: q.points, hasImage: Boolean(imageStorageKey), bankItemId },
+        after: { activityId: quiz.id, questionType: q.spec.type, points: q.points, hasImage: Boolean(imageStorageKey), hasAudio: Boolean(audioStorageKey), bankItemId },
         ipAddress: ip,
       },
       tx,
@@ -548,7 +580,12 @@ export async function deleteQuizQuestionAction(_prev: AulaActionState, formData:
   if (!access?.canManage) return { status: "error", message: "No autorizado." };
 
   const [q] = await db
-    .select({ id: quizQuestions.id, imageStorageKey: quizQuestions.imageStorageKey, activityId: quizQuestions.activityId })
+    .select({
+      id: quizQuestions.id,
+      imageStorageKey: quizQuestions.imageStorageKey,
+      audioStorageKey: quizQuestions.audioStorageKey,
+      activityId: quizQuestions.activityId,
+    })
     .from(quizQuestions)
     .innerJoin(activities, eq(activities.id, quizQuestions.activityId))
     .innerJoin(courseUnits, eq(courseUnits.id, activities.unitId))
@@ -564,7 +601,7 @@ export async function deleteQuizQuestionAction(_prev: AulaActionState, formData:
       tx,
     );
   });
-  await deleteImageIfUnused(q.imageStorageKey);
+  await Promise.all([deleteImageIfUnused(q.imageStorageKey), deleteImageIfUnused(q.audioStorageKey)]);
   refresh();
   return { status: "success", message: "Pregunta eliminada." };
 }
@@ -651,16 +688,30 @@ const answersSchema = z
   .record(z.uuid(), z.array(z.string().max(20_000)).max(20))
   .refine((r) => Object.keys(r).length <= 200, "Demasiadas respuestas.");
 
+const integrityFields = {
+  /** Salidas de pantalla completa o de la pestaña desde el último guardado. */
+  focusLossDelta: z.number().int().min(0).max(50).default(0),
+  /** Intentos bloqueados de copiar, pegar, imprimir o menú contextual. */
+  blockedDelta: z.number().int().min(0).max(200).default(0),
+};
+
 const progressSchema = z.object({
   courseAssignmentId: z.uuid(),
   attemptId: z.uuid(),
   answersByQuestion: answersSchema,
-  focusLossDelta: z.number().int().min(0).max(50).default(0),
+  ...integrityFields,
 });
 
-export type SaveProgressResult = { status: "saved"; savedAt: string } | { status: "closed" | "error"; message: string };
+export type SaveProgressResult =
+  | { status: "saved"; savedAt: string }
+  | { status: "closed"; reason: "time" | "integrity" | "done"; message: string }
+  | { status: "error"; message: string };
 
-/** Autoguardado del intento (cada pocos segundos). Si el tiempo terminó, ya no acepta cambios. */
+/**
+ * Autoguardado del intento (cada pocos segundos). Si el tiempo terminó ya no acepta
+ * cambios. En modo examen con límite de salidas, al alcanzarlo el servidor cierra y
+ * califica el intento con lo guardado (el navegador no decide).
+ */
 export async function saveQuizProgressAction(input: z.input<typeof progressSchema>): Promise<SaveProgressResult> {
   const actor = await requireSession();
   const parsed = progressSchema.safeParse(input);
@@ -674,15 +725,19 @@ export async function saveQuizProgressAction(input: z.input<typeof progressSchem
   const [row] = await db
     .select({
       id: quizAttempts.id,
+      activityId: quizAttempts.activityId,
       submittedAt: quizAttempts.submittedAt,
       startedAt: quizAttempts.startedAt,
       deadlineAt: quizAttempts.deadlineAt,
       questionOrderJson: quizAttempts.questionOrderJson,
       timeLimitMinutes: activities.timeLimitMinutes,
+      examMode: quizSettings.examMode,
+      maxFocusLosses: quizSettings.maxFocusLosses,
     })
     .from(quizAttempts)
     .innerJoin(activities, eq(activities.id, quizAttempts.activityId))
     .innerJoin(courseUnits, eq(courseUnits.id, activities.unitId))
+    .leftJoin(quizSettings, eq(quizSettings.activityId, quizAttempts.activityId))
     .where(
       and(
         eq(quizAttempts.id, parsed.data.attemptId),
@@ -692,25 +747,68 @@ export async function saveQuizProgressAction(input: z.input<typeof progressSchem
     )
     .limit(1);
   if (!row) return { status: "error", message: "No encontramos tu intento." };
-  if (row.submittedAt) return { status: "closed", message: "Este intento ya fue enviado." };
+  if (row.submittedAt) return { status: "closed", reason: "done", message: "Este intento ya fue enviado." };
 
   const now = new Date();
   if (!isBeforeDeadline(attemptDeadline(row, row.timeLimitMinutes), now)) {
-    return { status: "closed", message: "El tiempo terminó. Se calificará lo último guardado." };
+    return { status: "closed", reason: "time", message: "El tiempo terminó. Se calificará lo último guardado." };
   }
   const order = Array.isArray(row.questionOrderJson) ? new Set(row.questionOrderJson.map(String)) : null;
   const answers: Record<string, string[]> = {};
   for (const [k, val] of Object.entries(parsed.data.answersByQuestion)) if (!order || order.has(k)) answers[k] = val;
 
-  await db
+  const [updated] = await db
     .update(quizAttempts)
     .set({
       answersJson: answers,
       lastSavedAt: now,
       focusLossCount: sql`least(${quizAttempts.focusLossCount} + ${parsed.data.focusLossDelta}, 999)`,
+      blockedActionsCount: sql`least(${quizAttempts.blockedActionsCount} + ${parsed.data.blockedDelta}, 999)`,
     })
-    .where(and(eq(quizAttempts.id, row.id), isNull(quizAttempts.submittedAt)));
+    .where(and(eq(quizAttempts.id, row.id), isNull(quizAttempts.submittedAt)))
+    .returning({ focusLossCount: quizAttempts.focusLossCount });
+
+  const limit = row.examMode ? row.maxFocusLosses : null;
+  if (updated && limit && updated.focusLossCount >= limit) {
+    const closed = await closeAttemptForIntegrity(row.id, row.activityId, actor.id);
+    if (closed) {
+      refresh();
+      return {
+        status: "closed",
+        reason: "integrity",
+        message: `Saliste ${updated.focusLossCount} veces del examen (máximo ${limit}). Se envió con tus respuestas guardadas.`,
+      };
+    }
+  }
   return { status: "saved", savedAt: now.toISOString() };
+}
+
+/** Cierra y califica un intento que superó las salidas permitidas en modo examen. */
+async function closeAttemptForIntegrity(attemptId: string, activityId: string, actorUserId: string): Promise<boolean> {
+  const [quiz] = await db
+    .select({ syncToSiga: activities.syncToSiga, maxScore: activities.maxScore })
+    .from(activities)
+    .where(eq(activities.id, activityId))
+    .limit(1);
+  if (!quiz) return false;
+  const questions = await loadQuizQuestions(activityId);
+  const { ip } = await getRequestMeta();
+  return db.transaction(async (tx) => {
+    const [attempt] = await tx.select().from(quizAttempts).where(eq(quizAttempts.id, attemptId)).for("update");
+    if (!attempt || attempt.submittedAt) return false;
+    await finalizeAttempt(tx, {
+      attempt,
+      questions,
+      answers: parseAnswersJson(attempt.answersJson),
+      now: new Date(),
+      reason: "FOCUS_LIMIT",
+      syncToSiga: quiz.syncToSiga,
+      maxScore: quiz.maxScore,
+      actorUserId,
+      ipAddress: ip,
+    });
+    return true;
+  });
 }
 
 const submitQuizSchema = z.object({
@@ -718,7 +816,7 @@ const submitQuizSchema = z.object({
   activityId: z.uuid(),
   attemptId: z.uuid(),
   answersByQuestion: answersSchema,
-  focusLossDelta: z.number().int().min(0).max(50).default(0),
+  ...integrityFields,
 });
 
 /**
@@ -753,10 +851,13 @@ export async function submitQuizAttemptAction(input: z.input<typeof submitQuizSc
 
     const onTime = isBeforeDeadline(attemptDeadline(row, quiz.timeLimitMinutes), now);
     const answers = onTime ? data.answersByQuestion : parseAnswersJson(row.answersJson);
-    if (data.focusLossDelta > 0) {
+    if (data.focusLossDelta > 0 || data.blockedDelta > 0) {
       await tx
         .update(quizAttempts)
-        .set({ focusLossCount: sql`least(${quizAttempts.focusLossCount} + ${data.focusLossDelta}, 999)` })
+        .set({
+          focusLossCount: sql`least(${quizAttempts.focusLossCount} + ${data.focusLossDelta}, 999)`,
+          blockedActionsCount: sql`least(${quizAttempts.blockedActionsCount} + ${data.blockedDelta}, 999)`,
+        })
         .where(eq(quizAttempts.id, row.id));
     }
     const res = await finalizeAttempt(tx, {

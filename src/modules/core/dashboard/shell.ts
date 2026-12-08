@@ -254,17 +254,20 @@ export const getCampusShellData = cache(async (actor: SessionUser): Promise<Camp
           .from(attendanceExcuses)
           .innerJoin(enrollments, eq(enrollments.id, attendanceExcuses.enrollmentId))
           .where(and(eq(enrollments.academicYearId, yearId), eq(attendanceExcuses.status, "PENDING"))),
-        db
-          .select({ total: count() })
-          .from(admissionApplications)
-          .where(
-            inArray(admissionApplications.status, [
-              "SUBMITTED",
-              "DOCS_REVIEW",
-              "ACADEMIC_APPROVED",
-              "PAYMENT_REVIEW",
-            ]),
-          ),
+        // Solicitudes de matrícula en curso (solo Secretaría: Coordinación no ve admisiones).
+        actor.role === "ADMIN"
+          ? db
+              .select({ total: count() })
+              .from(admissionApplications)
+              .where(
+                inArray(admissionApplications.status, [
+                  "SUBMITTED",
+                  "DOCS_REVIEW",
+                  "ACADEMIC_APPROVED",
+                  "PAYMENT_REVIEW",
+                ]),
+              )
+          : Promise.resolve([{ total: 0 }]),
         // Soportes de pago reportados en el portal y aún sin verificar (solo Secretaría).
         actor.role === "ADMIN"
           ? db

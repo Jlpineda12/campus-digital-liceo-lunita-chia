@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { SESSION_COOKIE } from "@/modules/core/auth/cookies";
-import { buildContentSecurityPolicy, createNonce } from "@/modules/core/security/csp";
+import { buildContentSecurityPolicy, createNonce, PRIVATE_FILE_ROUTES } from "@/modules/core/security/csp";
 
 /**
  * 1. Content-Security-Policy con nonce nuevo en cada petición.
@@ -38,7 +38,10 @@ export function proxy(request: NextRequest) {
   requestHeaders.set("Content-Security-Policy", csp);
 
   const response = NextResponse.next({ request: { headers: requestHeaders } });
-  response.headers.set("Content-Security-Policy", csp);
+  // Los archivos privados traen su propia CSP más estricta: no se reemplaza.
+  if (!PRIVATE_FILE_ROUTES.some((route) => pathname === route || pathname.startsWith(`${route}/`))) {
+    response.headers.set("Content-Security-Policy", csp);
+  }
   if (SENSITIVE_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`))) {
     response.headers.set("Cache-Control", "no-store, max-age=0");
     response.headers.set("Referrer-Policy", "no-referrer");

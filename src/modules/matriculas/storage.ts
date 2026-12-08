@@ -1,8 +1,8 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { detectAllowedMagicBytes, type AllowedMime } from "@/modules/aula/magic-bytes";
+import { detectAllowedMagicBytes } from "@/modules/aula/magic-bytes";
 
 /**
  * Almacenamiento privado para los 8 documentos de admisión y soportes de pago
@@ -12,14 +12,17 @@ import { detectAllowedMagicBytes, type AllowedMime } from "@/modules/aula/magic-
 export const MAX_ADMISSION_FILE_BYTES = 5 * 1024 * 1024; // 5 MB
 const ADMISSION_KEY_RE = /^admissions\/[0-9a-f-]{36}\.(pdf|png|jpg|webp)$/i;
 
-const EXT_BY_MIME: Record<AllowedMime, string> = {
+/** Solo PDF e imágenes: el detector compartido también reconoce audio y Office, que aquí no se aceptan. */
+type AdmissionMime = "application/pdf" | "image/png" | "image/jpeg" | "image/webp";
+
+const EXT_BY_MIME: Record<AdmissionMime, string> = {
   "application/pdf": "pdf",
   "image/png": "png",
   "image/jpeg": "jpg",
   "image/webp": "webp",
 };
 
-const MIME_BY_EXT: Record<string, AllowedMime> = {
+const MIME_BY_EXT: Record<string, AdmissionMime> = {
   pdf: "application/pdf",
   png: "image/png",
   jpg: "image/jpeg",
@@ -56,11 +59,11 @@ export async function savePrivateAdmissionFile(
 
   const buffer = Buffer.from(await file.arrayBuffer());
   const detected = detectAllowedMagicBytes(buffer);
-  if (!detected) {
+  if (!detected || !(detected in EXT_BY_MIME)) {
     return { ok: false, message: "Solo se admiten documentos PDF o imágenes reales (PNG, JPG, WebP)." };
   }
 
-  const ext = EXT_BY_MIME[detected];
+  const ext = EXT_BY_MIME[detected as AdmissionMime];
   const storageKey = `admissions/${randomUUID()}.${ext}`;
   const fullPath = resolveAdmissionFilePath(storageKey);
 
@@ -73,7 +76,7 @@ export async function savePrivateAdmissionFile(
 
 export async function readPrivateAdmissionFile(
   storageKey: string,
-): Promise<{ buffer: Buffer; mime: AllowedMime; ext: string } | null> {
+): Promise<{ buffer: Buffer; mime: AdmissionMime; ext: string } | null> {
   if (!ADMISSION_KEY_RE.test(storageKey)) return null;
   try {
     const fullPath = resolveAdmissionFilePath(storageKey);
@@ -82,5 +85,19 @@ export async function readPrivateAdmissionFile(
     return { buffer, mime: MIME_BY_EXT[ext] ?? "application/pdf", ext };
   } catch {
     return null;
+  }
+}
+
+/**
+ * Borra un archivo recién guardado cuando la operación que lo usaba no se
+ * completó (p. ej. falló el segundo documento al radicar). Ley 1581: no deja
+ * copias huérfanas de documentos de identidad.
+ */
+export async function deletePrivateAdmissionFile(storageKey: string): Promise<void> {
+  if (!ADMISSION_KEY_RE.test(storageKey)) return;
+  try {
+    await rm(/* turbopackIgnore: true */ resolveAdmissionFilePath(storageKey), { force: true });
+  } catch {
+    // Sin archivo que borrar: nada que hacer.
   }
 }

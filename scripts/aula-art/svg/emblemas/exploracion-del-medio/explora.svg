@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+<title>Exploración del Medio · Semilla curiosa</title>
+<defs><filter id="rough" filterUnits="userSpaceOnUse" x="-20" y="-20" width="296" height="296"><feTurbulence type="fractalNoise" baseFrequency="0.04" numOctaves="2" seed="7"/><feDisplacementMap in="SourceGraphic" scale="3" xChannelSelector="R" yChannelSelector="G"/></filter></defs>
+<g filter="url(#rough)"><circle cx="128" cy="128" r="108" fill="#9BE3C4" stroke="#2B2540" stroke-width="5" stroke-linejoin="round"/>
+<circle cx="128" cy="128" r="92" fill="none" stroke="#FFFFFF" stroke-width="4" stroke-dasharray="2 11" stroke-linecap="round"/>
+<circle cx="128" cy="128" r="74" fill="#FFFFFF" stroke="#2B2540" stroke-width="5" stroke-linejoin="round"/>
+<g transform="translate(128.0 128.0) rotate(5.4) scale(1.220) translate(-50 -50)" stroke="#2B2540" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <path d="M16 84 C14 44 44 18 86 14 C88 54 62 84 16 84 Z" fill="#5CC861"/>
+    <path d="M16 84 L64 36 M34 66 L34 50 M34 66 L52 66 M48 52 L48 38 M48 52 L62 52" fill="none"/></g>
+<g transform="translate(34 40) scale(0.650) translate(-20 -20)" stroke="#2B2540" stroke-width="3.4" stroke-linejoin="round"><path d="M20 4 C21 14 26 19 36 20 C26 21 21 26 20 36 C19 26 14 21 4 20 C14 19 19 14 20 4 Z" fill="#FFD23F"/></g></g>
+</svg>

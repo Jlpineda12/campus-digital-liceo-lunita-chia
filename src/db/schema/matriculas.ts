@@ -46,6 +46,11 @@ export const ADMISSION_DOC_STATUSES = [
 export type AdmissionDocStatus = (typeof ADMISSION_DOC_STATUSES)[number];
 export const admissionDocStatus = pgEnum("admission_doc_status", ADMISSION_DOC_STATUSES);
 
+/** Canal de entrega elegido por la familia: subirlo en línea o llevarlo en físico a Secretaría. */
+export const ADMISSION_DOC_DELIVERIES = ["ONLINE", "PHYSICAL"] as const;
+export type AdmissionDocDelivery = (typeof ADMISSION_DOC_DELIVERIES)[number];
+export const admissionDocDelivery = pgEnum("admission_doc_delivery", ADMISSION_DOC_DELIVERIES);
+
 export const BILLING_CHARGE_TYPES = [
   "ENROLLMENT_FEE",
   "TUITION",
@@ -187,7 +192,7 @@ export const admissionApplications = pgTable(
   ],
 );
 
-/** Bitácora real de los 8 documentos obligatorios de matrícula por solicitud. */
+/** Bitácora de los 8 documentos de matrícula por solicitud (2 esenciales al radicar; el resto después o en físico). */
 export const enrollmentDocuments = pgTable(
   "enrollment_documents",
   {
@@ -197,6 +202,7 @@ export const enrollmentDocuments = pgTable(
       .references(() => admissionApplications.id, { onDelete: "cascade" }),
     docKey: text("doc_key").notNull(),
     status: admissionDocStatus("status").notNull().default("PENDING"),
+    delivery: admissionDocDelivery("delivery").notNull().default("ONLINE"),
     storageKey: text("storage_key"),
     originalFileName: text("original_file_name"),
     fileSizeBytes: integer("file_size_bytes"),

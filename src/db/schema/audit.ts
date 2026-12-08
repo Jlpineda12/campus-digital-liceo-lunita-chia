@@ -36,6 +36,7 @@ export const AUDIT_ACTIONS = [
   "AULA_QUIZ_QUESTION_DELETED",
   "AULA_QUIZ_ATTEMPT_GRADED",
   "AULA_QUIZ_ATTEMPT_TIME_UP",
+  "AULA_QUIZ_ATTEMPT_FOCUS_LIMIT",
   "AULA_QUESTION_BANK_SAVED",
   "AULA_QUESTION_BANK_DELETED",
   "AULA_ACCOMMODATION_UPDATED",
@@ -66,6 +67,7 @@ export const AUDIT_ACTIONS = [
   // Portal público: intentos fallidos de radicado/documento y subidas (límite de intentos)
   "PUBLIC_LOOKUP_FAILED",
   "ADMISSION_DOC_UPLOADED",
+  "ADMISSION_DOC_DELIVERY_CHANGED",
   // Portal público de pagos: código por correo y sesión corta
   "PUBLIC_PAY_CODE_SENT",
   "PUBLIC_PAY_CODE_FAILED",

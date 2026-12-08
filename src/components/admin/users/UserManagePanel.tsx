@@ -223,8 +223,15 @@ export function UserManagePanel({
         )}
       </form>
 
-      {/* 2. Seguridad, estado y sesiones */}
-      {(canManage || canRevokeSessions) && (
+      {/* 2. Seguridad, estado y sesiones (los acudientes no tienen acceso al Campus) */}
+      {user.role === "GUARDIAN" && (
+        <p className="flex items-start gap-2 rounded-control border border-line bg-cloud/60 px-3 py-2.5 text-xs text-ink-2">
+          <ShieldCheck className="mt-0.5 size-4 shrink-0 text-cobalt" aria-hidden />
+          Contacto de la familia, sin usuario ni contraseña: la familia entra con la cuenta del estudiante. Sus datos se
+          usan para los avisos por correo y para validar pagos en el portal público.
+        </p>
+      )}
+      {user.role !== "GUARDIAN" && (canManage || canRevokeSessions) && (
         <div className="grid gap-3 border-t border-line pt-5">
           <h3 className="inline-flex items-center gap-1.5 text-xs font-extrabold tracking-wider text-navy uppercase">
             <ShieldCheck className="size-4 text-cobalt" aria-hidden />

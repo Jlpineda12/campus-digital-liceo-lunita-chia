@@ -59,6 +59,9 @@ export interface PlayerQuestion {
   points: number;
   hasImage: boolean;
   imageAlt: string;
+  hasAudio: boolean;
+  /** Reproducciones permitidas del audio (0 = sin límite). */
+  audioMaxPlays: number;
   shape: PublicQuestionShape;
 }
 
@@ -132,6 +135,7 @@ export interface TeacherAttemptRow {
   finalScore: number | null;
   needsReview: boolean;
   focusLossCount: number;
+  blockedActionsCount: number;
   closedReason: string | null;
 }
 
@@ -180,6 +184,8 @@ function toPlayer(q: StoredQuestion, order?: string[]): PlayerQuestion {
     points: q.points,
     hasImage: Boolean(q.imageStorageKey),
     imageAlt: q.imageAlt,
+    hasAudio: Boolean(q.audioStorageKey),
+    audioMaxPlays: q.audioMaxPlays,
     shape: toPublicShape(q.spec, order),
   };
 }
@@ -466,6 +472,7 @@ export async function getQuizWorkspace(
             finalScore: a.finalScore,
             needsReview: a.needsReview,
             focusLossCount: a.focusLossCount,
+            blockedActionsCount: a.blockedActionsCount,
             closedReason: a.closedReason,
           })),
         policyScore: pickPolicyScore(list.filter((a) => a.submittedAt !== null), header.settings.gradePolicy),

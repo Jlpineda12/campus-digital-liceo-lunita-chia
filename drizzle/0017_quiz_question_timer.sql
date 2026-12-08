@@ -1,0 +1,2 @@
+ALTER TABLE "quiz_settings" ADD COLUMN "seconds_per_question" smallint;--> statement-breakpoint
+ALTER TABLE "quiz_settings" ADD CONSTRAINT "quiz_settings_seconds_per_question_ck" CHECK ("quiz_settings"."seconds_per_question" is null or "quiz_settings"."seconds_per_question" between 10 and 600);

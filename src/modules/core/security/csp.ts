@@ -29,3 +29,15 @@ export function createNonce(): string {
   crypto.getRandomValues(bytes);
   return btoa(String.fromCharCode(...bytes));
 }
+
+/**
+ * Archivos privados (guías, entregas, documentos de matrícula, avatares): no
+ * ejecutan nada. Sin `sandbox` porque Chrome se niega a mostrar PDF en un
+ * documento aislado; los scripts ya quedan bloqueados por `default-src 'none'`
+ * y el tipo real se valida por magic bytes al subir.
+ */
+export const PRIVATE_FILE_CSP =
+  "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
+
+/** Rutas que responden archivos y definen su propia CSP (el proxy no la sobrescribe). */
+export const PRIVATE_FILE_ROUTES = ["/api/aula/archivos", "/api/matriculas/documentos", "/api/perfil/avatar"] as const;

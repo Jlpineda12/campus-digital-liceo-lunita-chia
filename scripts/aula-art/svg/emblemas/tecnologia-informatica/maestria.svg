@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+<title>Tecnología e Informática · Mente digital</title>
+<defs><filter id="rough" filterUnits="userSpaceOnUse" x="-20" y="-20" width="296" height="296"><feTurbulence type="fractalNoise" baseFrequency="0.04" numOctaves="2" seed="9"/><feDisplacementMap in="SourceGraphic" scale="3" xChannelSelector="R" yChannelSelector="G"/></filter></defs>
+<g filter="url(#rough)"><path d="M96 150 L62 246 L86 232 L100 252 L124 160 Z" fill="#B9A2F7" stroke="#2B2540" stroke-width="5" stroke-linejoin="round"/>
+<path d="M160 150 L194 246 L170 232 L156 252 L132 160 Z" fill="#46CDBF" stroke="#2B2540" stroke-width="5" stroke-linejoin="round"/>
+<path d="M128.0 6.0 L150.8 27.0 L181.0 20.2 L190.2 49.8 L219.8 59.0 L213.0 89.2 L234.0 112.0 L213.0 134.8 L219.8 165.0 L190.2 174.2 L181.0 203.8 L150.8 197.0 L128.0 218.0 L105.2 197.0 L75.0 203.8 L65.8 174.2 L36.2 165.0 L43.0 134.8 L22.0 112.0 L43.0 89.2 L36.2 59.0 L65.8 49.8 L75.0 20.2 L105.2 27.0 Z" fill="#FFC93C" stroke="#2B2540" stroke-width="5" stroke-linejoin="round"/>
+<circle cx="128" cy="112" r="72" fill="#FF9F43" stroke="#2B2540" stroke-width="5" stroke-linejoin="round"/>
+<circle cx="128" cy="112" r="58" fill="#FFFFFF" stroke="#2B2540" stroke-width="5" stroke-linejoin="round"/>
+<g transform="translate(128.0 112.0) rotate(1.8) scale(0.980) translate(-50 -50)" stroke="#2B2540" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <path d="M30 10 V22 M44 10 V22 M58 10 V22 M72 10 V22 M30 78 V90 M44 78 V90 M58 78 V90 M72 78 V90 M10 30 H22 M10 44 H22 M10 58 H22 M10 72 H22 M78 30 H90 M78 44 H90 M78 58 H90 M78 72 H90" fill="none"/>
+    <rect x="22" y="22" width="56" height="56" rx="8" fill="#5CC861"/>
+    <rect x="36" y="36" width="28" height="28" rx="4" fill="#FFD23F"/></g>
+<g transform="translate(34 40) scale(0.650) translate(-20 -20)" stroke="#2B2540" stroke-width="3.4" stroke-linejoin="round"><path d="M20 4 C21 14 26 19 36 20 C26 21 21 26 20 36 C19 26 14 21 4 20 C14 19 19 14 20 4 Z" fill="#FFD23F"/></g>
+<g transform="translate(222 46) scale(0.500) translate(-20 -20)" stroke="#2B2540" stroke-width="3.4" stroke-linejoin="round"><path d="M20 4 C21 14 26 19 36 20 C26 21 21 26 20 36 C19 26 14 21 4 20 C14 19 19 14 20 4 Z" fill="#FFD23F"/></g>
+<g transform="translate(226 200) scale(0.400) translate(-20 -20)" stroke="#2B2540" stroke-width="3.4" stroke-linejoin="round"><path d="M20 4 C21 14 26 19 36 20 C26 21 21 26 20 36 C19 26 14 21 4 20 C14 19 19 14 20 4 Z" fill="#FFD23F"/></g></g>
+</svg>

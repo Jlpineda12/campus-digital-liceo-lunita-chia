@@ -8,6 +8,7 @@ import { Chip } from "@/components/ui/Chip";
 import { StheamiBadge } from "@/components/ui/StheamiBadge";
 import { resolveCourseAccess } from "@/modules/aula/access";
 import { getQuestionBank, getQuizWorkspace } from "@/modules/aula/quizzes/queries";
+import { buildQuizStageTheme } from "@/modules/aula/quizzes/stage-theme";
 import { requireSession } from "@/modules/core/auth/guards";
 import { stageForLevel } from "@/modules/core/dashboard/stage";
 import { getScaleForYear } from "@/modules/siga/siee-grades/queries";
@@ -100,6 +101,10 @@ export default async function QuizWorkspacePage({
           canSubmit={access.canSubmit}
           isGuardian={actor.role === "GUARDIAN"}
           scale={scale}
+          studentName={actor.fullName}
+          courseName={`${access.course.subjectName} · ${access.course.groupName}`}
+          stage={stage}
+          theme={buildQuizStageTheme(access.course.subjectName)}
         />
       ) : (
         <QuizBuilderPanel

@@ -13,7 +13,12 @@ import {
   levels,
   users,
 } from "@/db/schema";
-import type { AdmissionDocStatus, AdmissionStatus, PaymentChannel } from "@/db/schema/matriculas";
+import type {
+  AdmissionDocDelivery,
+  AdmissionDocStatus,
+  AdmissionStatus,
+  PaymentChannel,
+} from "@/db/schema/matriculas";
 import type { DocumentType, LevelCode } from "@/modules/core/academic-structure/constants";
 import { normalizeDocumentNumber } from "@/modules/core/users/schemas";
 import { ADMISSION_DOCUMENTS, type EnrollmentType } from "./catalog";
@@ -32,6 +37,10 @@ export interface AdmissionDocView {
   label: string;
   description: string;
   required: boolean;
+  /** Se adjunta obligatoriamente al radicar (identidad). */
+  essential: boolean;
+  /** «Lo subo después» (ONLINE) o «Lo entrego en físico» (PHYSICAL). */
+  delivery: AdmissionDocDelivery;
   status: AdmissionDocStatus;
   hasFile: boolean;
   originalFileName: string | null;
@@ -142,6 +151,8 @@ function hydrateDocuments(
       label: spec.label,
       description: spec.description,
       required: spec.requiredFor.includes(levelCode),
+      essential: Boolean(spec.essential),
+      delivery: row?.delivery ?? "ONLINE",
       status: row?.status ?? "PENDING",
       hasFile: Boolean(row?.storageKey),
       originalFileName: row?.originalFileName ?? null,

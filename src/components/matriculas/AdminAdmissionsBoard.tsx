@@ -6,6 +6,7 @@ import {
   ExternalLink,
   FileText,
   KeyRound,
+  PackageCheck,
   ShieldCheck,
   UserCheck,
   XCircle,
@@ -56,6 +57,24 @@ function StaffDocReviewRow({ doc }: { doc: AdmissionDocView }) {
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-sm font-bold text-navy">{doc.label}</span>
             <Chip tone={meta.tone}>{meta.label}</Chip>
+            {doc.essential && (
+              <span className="rounded-pill bg-cloud px-2 py-0.5 text-[0.68rem] font-bold text-cobalt">Esencial</span>
+            )}
+            {!doc.required && (
+              <span className="rounded-pill bg-bg-2 px-2 py-0.5 text-[0.68rem] font-semibold text-muted">
+                No aplica al nivel
+              </span>
+            )}
+            {!doc.hasFile && doc.status !== "APPROVED" && doc.delivery === "PHYSICAL" && (
+              <span className="inline-flex items-center gap-1 rounded-pill bg-orange-l px-2 py-0.5 text-[0.68rem] font-bold text-orange-solid">
+                <PackageCheck className="size-3" aria-hidden /> La familia lo entregará en físico
+              </span>
+            )}
+            {!doc.hasFile && doc.status !== "APPROVED" && doc.delivery === "ONLINE" && doc.required && (
+              <span className="rounded-pill bg-bg-2 px-2 py-0.5 text-[0.68rem] font-semibold text-muted">
+                Lo subirá después
+              </span>
+            )}
           </div>
           {doc.reviewNote && (
             <p className="mt-0.5 text-xs font-semibold text-red-solid">Observación: {doc.reviewNote}</p>
@@ -72,6 +91,20 @@ function StaffDocReviewRow({ doc }: { doc: AdmissionDocView }) {
             >
               <FileText className="size-3.5 text-cobalt" aria-hidden /> Abrir
             </a>
+          )}
+
+          {!doc.hasFile && doc.status !== "APPROVED" && doc.delivery === "PHYSICAL" && (
+            <form action={action}>
+              <input type="hidden" name="documentId" value={doc.id} />
+              <input type="hidden" name="decision" value="APPROVED" />
+              <button
+                type="submit"
+                disabled={pending}
+                className="inline-flex items-center gap-1 rounded-control bg-green-solid px-2.5 py-1 text-xs font-bold text-white hover:brightness-95"
+              >
+                <PackageCheck className="size-3.5" aria-hidden /> Recibido en físico
+              </button>
+            </form>
           )}
 
           {doc.hasFile && doc.status !== "APPROVED" && (
@@ -229,6 +262,8 @@ export function AdminAdmissionsBoard({
   const credentialsHref = `/admin/credenciales?anio=${active.targetYear}&q=${encodeURIComponent(active.studentDocNumber)}`;
   const approvedDocs = active.documents.filter((d) => d.status === "APPROVED").length;
   const uploadedDocs = active.documents.filter((d) => d.hasFile).length;
+  const missingDocs = active.documents.filter((d) => d.required && !d.hasFile && d.status !== "APPROVED");
+  const physicalDocs = missingDocs.filter((d) => d.delivery === "PHYSICAL").length;
 
   return (
     <div className="grid gap-5 lg:grid-cols-[20rem_minmax(0,1fr)] lg:items-start">
@@ -259,6 +294,16 @@ export function AdminAdmissionsBoard({
                   <p className="truncate text-xs text-muted">
                     {app.targetGradeName} · {app.applicationType === "NEW" ? "Familia nueva" : "Renovación"}
                   </p>
+                  {(() => {
+                    const pending = app.documents.filter((d) => d.required && !d.hasFile && d.status !== "APPROVED");
+                    const physical = pending.filter((d) => d.delivery === "PHYSICAL").length;
+                    return pending.length > 0 ? (
+                      <p className="text-[0.68rem] font-semibold text-muted">
+                        Faltan {pending.length} documento{pending.length === 1 ? "" : "s"}
+                        {physical > 0 ? ` · ${physical} en físico` : ""}
+                      </p>
+                    ) : null;
+                  })()}
                   {app.siblingClaimStatus === "PENDING_REVIEW" && (
                     <p className="text-[0.68rem] font-bold text-orange-solid">● Descuento de hermanos por revisar</p>
                   )}
@@ -412,8 +457,16 @@ export function AdminAdmissionsBoard({
         <section className="card grid gap-2 bg-white p-0">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
             <h3 className="text-sm font-extrabold text-navy">
-              Bitácora de 8 documentos ({uploadedDocs} cargados · {approvedDocs} aprobados)
+              Documentos ({uploadedDocs} cargados · {approvedDocs} aprobados)
             </h3>
+            {missingDocs.length > 0 ? (
+              <span className="text-xs font-semibold text-orange-solid">
+                Faltan {missingDocs.length}
+                {physicalDocs > 0 ? ` · ${physicalDocs} llegará${physicalDocs === 1 ? "" : "n"} en físico` : ""}
+              </span>
+            ) : (
+              <span className="text-xs font-semibold text-green-solid">Sin documentos pendientes</span>
+            )}
           </div>
           <ul className="divide-y divide-line">
             {active.documents.map((doc) => (

@@ -1,17 +1,15 @@
 import { CheckCircle2, Lock } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { MatriculasHero } from "@/components/matriculas/MatriculasHero";
 import { getFamilyPaymentOptions } from "@/modules/siga/cartera/payment-settings";
 import { PublicAdmissionsPortal } from "@/components/matriculas/PublicAdmissionsPortal";
 import { ToastViewport } from "@/components/ui/ToastViewport";
 import { todayInBogota } from "@/modules/core/academic-structure/queries";
 import { getSession } from "@/modules/core/auth/session";
-import {
-  listGuardianRenewalCandidates,
-  listPublicGradesForAdmission,
-  lookupPublicApplication,
-} from "@/modules/matriculas/queries";
+import { getTicketedApplication } from "@/modules/matriculas/public-lookup";
+import { listPublicGradesForAdmission } from "@/modules/matriculas/queries";
 
 export const metadata: Metadata = { title: "Matrícula en línea 2027 · Liceo Lunita de Chía" };
 
@@ -19,25 +17,35 @@ type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 const single = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
 
 
+const RADICADO_RE = /^[A-Z0-9-]{4,40}$/;
+
 /**
  * Ruta pública estable del contrato con el sitio Astro (REGLAS.md §1.3).
  * Diseño editorial amplio (`max-w-6xl`) con cabecera cósmica Lunita y lienzo luminoso.
+ *
+ * Parámetros admitidos: `?seccion=pagos|expediente` y `?radicado=` (solo para
+ * precargar el código). Los documentos de identidad nunca van en la URL: el
+ * expediente se abre por POST y queda en una cookie httpOnly firmada.
  */
 export default async function MatriculasPage({ searchParams }: { searchParams: SearchParams }) {
-  const [sp, session, grades] = await Promise.all([
+  const [sp, session, grades, lookedUpApp, paymentOptions] = await Promise.all([
     searchParams,
     getSession(),
     listPublicGradesForAdmission(),
-  ]);
-
-  const radicado = (single(sp.radicado) ?? "").trim();
-  const doc = (single(sp.doc) ?? "").trim();
-
-  const [renewalCandidates, lookedUpApp, paymentOptions] = await Promise.all([
-    session?.user.role === "GUARDIAN" ? listGuardianRenewalCandidates(session.user.id) : Promise.resolve([]),
-    radicado && doc ? lookupPublicApplication(radicado, doc) : Promise.resolve(null),
+    getTicketedApplication(),
     getFamilyPaymentOptions(),
   ]);
+
+  const rawRadicado = (single(sp.radicado) ?? "").trim().toUpperCase();
+  const radicado = RADICADO_RE.test(rawRadicado) ? rawRadicado : "";
+
+  // Enlaces viejos `?radicado=…&doc=…`: se descarta el documento y se reescribe
+  // la URL para que no siga en la barra ni en el historial.
+  if (sp.doc !== undefined) {
+    redirect(`/matriculas?seccion=expediente${radicado ? `&radicado=${encodeURIComponent(radicado)}` : ""}`);
+  }
+
+  const seccion = single(sp.seccion);
 
   return (
     <div data-stage="institucional" className="min-h-dvh bg-[#F6F8FC] text-ink">
@@ -47,13 +55,11 @@ export default async function MatriculasPage({ searchParams }: { searchParams: S
       <main id="contenido" className="mx-auto w-full max-w-6xl px-5 pt-6 pb-16 sm:px-8">
         <PublicAdmissionsPortal
           grades={grades}
-          renewalCandidates={renewalCandidates}
-          isLoggedGuardian={session?.user.role === "GUARDIAN"}
           lookedUpApp={lookedUpApp}
-          lookupQuery={{ radicado, doc }}
+          prefillRadicado={radicado}
           today={todayInBogota()}
           paymentOptions={paymentOptions}
-          initialMode={single(sp.seccion) === "pagos" ? "pay" : undefined}
+          initialMode={seccion === "pagos" ? "pay" : seccion === "expediente" || radicado ? "track" : undefined}
         />
       </main>
 

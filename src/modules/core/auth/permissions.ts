@@ -29,9 +29,9 @@ export const PERMISSIONS = {
   "reportCards.issue": ADMIN,
   "reportCards.billingLock": ADMIN,
 
-  // Matrículas 2027
-  "enrollment.review": STAFF,
-  "enrollment.approve.academic": STAFF,
+  // Matrículas 2027: solo Secretaría/Rectoría (Coordinación no ve datos de admisiones).
+  "enrollment.review": ADMIN,
+  "enrollment.approve.academic": ADMIN,
   "enrollment.formalize": ADMIN,
 
   // Usuarios y sesiones
