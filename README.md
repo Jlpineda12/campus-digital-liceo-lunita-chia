@@ -64,8 +64,11 @@ brew services start postgresql@18
 npm install
 cp .env.example .env.local   # DATABASE_URL ya apunta a la base local anterior
 npm run db:reset             # vacía la base LOCAL, aplica migraciones y carga el seed institucional
+npm run db:seed:demo-quiz    # (opcional) quiz demo con todos los tipos de pregunta en el primer curso
 npm run dev                  # http://localhost:3000 → /login
 ```
+
+**Demo en otro equipo (p. ej. para mostrar al cliente):** clonar el repo, `git switch` a la rama a mostrar y seguir los pasos de arriba. `.env.local` no está en Git: se crea desde `.env.example` (para la demo basta con `DATABASE_URL`, `DEMO_LOGIN_ENABLED=true` y `SEED_DEMO_PASSWORD`). Con `DEMO_LOGIN_ENABLED=true`, `/login` muestra los accesos rápidos por rol. El quiz demo aparece en Órbita Virtual del primer curso (su audio de listening solo se genera en macOS).
 
 En Linux/Windows sirve cualquier PostgreSQL 16+ (paquete del sistema o Docker) con el mismo usuario y base.
 
