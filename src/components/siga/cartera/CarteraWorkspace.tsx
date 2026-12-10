@@ -44,6 +44,7 @@ import {
 } from "@/modules/siga/cartera/actions";
 import { BILLING_MONTH_COLUMNS } from "@/modules/siga/cartera/calculator";
 import type { FamilyChargeReport } from "@/modules/siga/cartera/collection-queries";
+import { payableRun } from "@/modules/siga/cartera/multi-month-rules";
 import { chargeReference, type FamilyPaymentOptions } from "@/modules/siga/cartera/payment-methods";
 import type {
   AdminBillingAccountRow,
@@ -148,6 +149,19 @@ export function FamilyCarteraView({
   const reportsFor = (chargeId: string) => reports.filter((r) => r.chargeId === chargeId);
   const paidPct = summary.totalNetCop > 0 ? Math.round((summary.totalPaidCop / summary.totalNetCop) * 100) : 100;
   const byMonth = new Map(charges.map((c) => [c.billingMonth, c]));
+  // Meses que se pueden sumar al pago desde una cuota: los siguientes con saldo, sin saltarse ninguno.
+  const monthsFrom = (startId: string) =>
+    payableRun(
+      charges.map((c) => ({
+        id: c.id,
+        concept: c.concept,
+        pendingCop: c.pendingCop,
+        dueDate: c.dueDate,
+        busy: reportsFor(c.id).some((r) => r.status === "PENDING"),
+      })),
+      startId,
+    );
+  const openCount = charges.filter((c) => c.pendingCop > 0).length;
 
   return (
     <div className="grid gap-6">
@@ -261,6 +275,9 @@ export function FamilyCarteraView({
               {nextDue.concept} · <span className="tabular">{formatCop(nextDue.pendingCop)}</span>
             </p>
             <p className="text-xs text-muted tabular">Vence el {nextDue.dueDate}</p>
+            {openCount > 1 && (
+              <p className="mt-1 text-xs font-semibold text-cobalt">Puedes adelantar varios meses en un solo pago.</p>
+            )}
           </div>
           <button type="button" onClick={() => setPayingId(nextDue.id)} className={pillButtonClass({ variant: "navy" })}>
             <Wallet className="size-4" aria-hidden /> Pagar ahora
@@ -347,6 +364,7 @@ export function FamilyCarteraView({
                         reports={reportsFor(c.id)}
                         today={today}
                         onClose={() => setPayingId(null)}
+                        months={monthsFrom(c.id)}
                       />
                     </div>
                   )}

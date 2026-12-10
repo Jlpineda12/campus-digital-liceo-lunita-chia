@@ -30,10 +30,11 @@ import type {
   ReconciliationGroupRow,
   SimatStudentRow,
 } from "@/modules/migration/queries";
+import { stableDateTimeFormat } from "@/components/ui/stable-date-format";
 
 const INITIAL: MigrationActionState = { status: "idle" };
 
-const dateFormat = new Intl.DateTimeFormat("es-CO", {
+const dateFormat = stableDateTimeFormat("es-CO", {
   day: "numeric",
   month: "short",
   year: "numeric",

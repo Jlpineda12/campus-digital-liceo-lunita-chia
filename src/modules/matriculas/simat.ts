@@ -10,8 +10,7 @@
  * entre la 1.ª semana de diciembre y la 4.ª de febrero, y el MEN hace corte
  * de seguimiento el 31 de marzo.
  *
- * La planilla que genera el Campus es de APOYO para el cargue: la estructura
- * oficial (anexo vigente) se valida en sistemamatriculas.gov.co.
+ * El archivo oficial de cargue (Anexo 5A) lo arma `simat-anexo5a.ts`.
  */
 
 export const STUDENT_SEXES = ["M", "F"] as const;
@@ -133,45 +132,6 @@ export function simatWindow(targetYear: number): { opens: string; closes: string
   };
 }
 
-export const SIMAT_SHEET_HEADERS = [
-  "TIPO_DOCUMENTO",
-  "NUMERO_DOCUMENTO",
-  "PRIMER_APELLIDO",
-  "SEGUNDO_APELLIDO",
-  "PRIMER_NOMBRE",
-  "SEGUNDO_NOMBRE",
-  "FECHA_NACIMIENTO",
-  "SEXO",
-  "PAIS_NACIMIENTO",
-  "DEPARTAMENTO_NACIMIENTO",
-  "MUNICIPIO_NACIMIENTO",
-  "MUNICIPIO_RESIDENCIA",
-  "ZONA",
-  "DIRECCION",
-  "TELEFONO",
-  "ESTRATO",
-  "SISBEN",
-  "EPS",
-  "TIPO_SANGRE",
-  "ETNIA",
-  "DISCAPACIDAD",
-  "VICTIMA_CONFLICTO",
-  "GRADO_SIMAT",
-  "GRUPO",
-  "JORNADA",
-  "TIPO_MATRICULA",
-  "COLEGIO_ANTERIOR",
-  "ACUDIENTE",
-  "DOCUMENTO_ACUDIENTE",
-  "ESTADO_SIMAT",
-] as const;
-
-/** Divide "Torres Méndez" → ["Torres", "Méndez"] (el resto queda en el segundo). */
-export function splitTwo(full: string): [string, string] {
-  const parts = full.trim().split(/\s+/).filter(Boolean);
-  return [parts[0] ?? "", parts.slice(1).join(" ")];
-}
-
 export interface SimatSheetInput extends SimatDataInput {
   address: string;
   guardianPhone: string;
@@ -182,41 +142,4 @@ export interface SimatSheetInput extends SimatDataInput {
   guardianName: string;
   guardianDocNumber: string;
   simatStatus: keyof typeof SIMAT_STATUS_META;
-}
-
-export function simatSheetRow(r: SimatSheetInput): string[] {
-  const [ap1, ap2] = splitTwo(r.studentLastName);
-  const [n1, n2] = splitTwo(r.studentFirstName);
-  return [
-    r.studentDocType,
-    r.studentDocNumber,
-    ap1,
-    ap2,
-    n1,
-    n2,
-    r.studentBirthDate ?? "",
-    r.studentSex ?? "",
-    r.birthCountry ?? "",
-    r.birthDepartment ?? "",
-    r.birthMunicipality ?? "",
-    r.residenceMunicipality ?? "",
-    r.residenceZone ?? "",
-    r.address,
-    r.guardianPhone,
-    r.socioeconomicStratum ? String(r.socioeconomicStratum) : "",
-    r.sisbenGroup ?? "",
-    r.studentEps,
-    r.studentBloodType,
-    r.ethnicGroup ?? "",
-    r.disabilityType ?? "",
-    r.conflictVictim ?? "",
-    r.gradeSimatCode,
-    r.groupName ?? "",
-    "UNICA",
-    r.applicationType === "NEW" ? "NUEVO" : "ANTIGUO",
-    r.previousSchool,
-    r.guardianName,
-    r.guardianDocNumber,
-    SIMAT_STATUS_META[r.simatStatus].label,
-  ];
 }

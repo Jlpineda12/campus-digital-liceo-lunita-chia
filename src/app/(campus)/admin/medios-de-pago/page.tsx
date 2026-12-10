@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { PaymentSettingsForm } from "@/components/pagos/PaymentSettingsForm";
 import { requireSession } from "@/modules/core/auth/guards";
 import { can } from "@/modules/core/auth/permissions";
+import { confirmationPending, getFactorSummary } from "@/modules/core/auth/second-factor";
 import { getPaymentSettings, getPseStatus } from "@/modules/siga/cartera/payment-settings";
 
 export const metadata: Metadata = { title: "Medios de pago · Tesorería" };
@@ -13,6 +14,10 @@ export default async function MediosDePagoPage() {
   if (!can(actor.role, "billing.manage")) redirect("/dashboard");
   const settings = await getPaymentSettings();
   const pse = getPseStatus();
+  const [pendingConfirm, factors] = await Promise.all([confirmationPending(actor), getFactorSummary(actor.id)]);
+  const confirm = pendingConfirm
+    ? { hasPasskey: factors.passkeys > 0, hasTotp: factors.totp, maskedEmail: factors.maskedEmail }
+    : null;
 
   return (
     <div className="grid max-w-4xl gap-6">
@@ -28,7 +33,7 @@ export default async function MediosDePagoPage() {
         </p>
       </header>
       {/* La clave re-monta el formulario tras guardar para mostrar los valores vigentes. */}
-      <PaymentSettingsForm key={settings.updatedAt?.toISOString() ?? "nuevo"} settings={settings} />
+      <PaymentSettingsForm key={settings.updatedAt?.toISOString() ?? "nuevo"} settings={settings} confirm={confirm} />
     </div>
   );
 }

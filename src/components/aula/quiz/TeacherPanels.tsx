@@ -14,10 +14,11 @@ import type { BankItemView, PendingReview, TeacherQuizData } from "@/modules/aul
 import { gradeQuizAttemptAction, setAccommodationAction } from "@/modules/aula/quizzes/review-actions";
 import { mathToPlain } from "@/modules/aula/quizzes/math";
 import { MathText } from "./MathText";
+import { stableDateTimeFormat } from "@/components/ui/stable-date-format";
 
 const INITIAL: AulaActionState = { status: "idle" };
 
-const dateFormat = new Intl.DateTimeFormat("es-CO", {
+const dateFormat = stableDateTimeFormat("es-CO", {
   day: "numeric",
   month: "short",
   hour: "numeric",

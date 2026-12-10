@@ -11,16 +11,17 @@ import {
   type AgendaActionState,
 } from "@/modules/siga/agenda/actions";
 import type { CircularItem } from "@/modules/siga/agenda/queries";
+import { stableDateTimeFormat } from "@/components/ui/stable-date-format";
 
 const INITIAL: AgendaActionState = { status: "idle" };
 
-const shortDateFormat = new Intl.DateTimeFormat("es-CO", {
+const shortDateFormat = stableDateTimeFormat("es-CO", {
   day: "numeric",
   month: "short",
   timeZone: "America/Bogota",
 });
 
-const fullDateFormat = new Intl.DateTimeFormat("es-CO", {
+const fullDateFormat = stableDateTimeFormat("es-CO", {
   day: "numeric",
   month: "long",
   year: "numeric",

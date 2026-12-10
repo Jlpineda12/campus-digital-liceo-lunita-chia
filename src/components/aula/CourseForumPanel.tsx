@@ -7,10 +7,11 @@ import { pillButtonClass } from "@/components/ui/PillButton";
 import { createForumPostAction, type AulaActionState } from "@/modules/aula/actions";
 import type { CourseForumItem } from "@/modules/aula/queries";
 import { isRole, ROLE_META } from "@/modules/core/auth/roles";
+import { stableDateTimeFormat } from "@/components/ui/stable-date-format";
 
 const INITIAL: AulaActionState = { status: "idle" };
 
-const dateFormat = new Intl.DateTimeFormat("es-CO", {
+const dateFormat = stableDateTimeFormat("es-CO", {
   day: "numeric",
   month: "short",
   hour: "numeric",

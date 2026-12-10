@@ -404,7 +404,7 @@ export function PublicAdmissionsPortal({
   return (
     <div className="grid gap-6">
       {/* Selector de lo que la familia viene a hacer */}
-      <nav aria-labelledby={`${id}-modes`} className="rounded-2xl border border-line bg-white p-3 shadow-md sm:p-4">
+      <nav id="tareas" aria-labelledby={`${id}-modes`} className="scroll-mt-4 rounded-2xl border border-line bg-white p-3 shadow-md sm:p-4">
         <h2 id={`${id}-modes`} className="px-1 pb-3 text-sm font-extrabold text-navy">
           ¿Qué necesitas hacer hoy?
         </h2>

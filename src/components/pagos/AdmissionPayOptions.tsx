@@ -1,9 +1,10 @@
 "use client";
 
-import { CreditCard, KeyRound, Landmark, Loader2, Smartphone } from "lucide-react";
+import { CreditCard, KeyRound, Landmark, Loader2, MessageCircle, Smartphone } from "lucide-react";
 import { useActionState, useEffect } from "react";
 import { pillButtonClass } from "@/components/ui/PillButton";
 import { emitToast } from "@/components/ui/ToastViewport";
+import { schoolWhatsAppUrl, SCHOOL_PHONE_DISPLAY } from "@/modules/core/school-contact";
 import { formatCop } from "@/modules/matriculas/catalog";
 import { startAdmissionCheckoutAction, type CheckoutState } from "@/modules/siga/cartera/online-actions";
 import { BRE_B_KEY_LABELS, type BreBKeyType, type FamilyPaymentOptions } from "@/modules/siga/cartera/payment-methods";
@@ -28,7 +29,31 @@ export function AdmissionPayOptions({
   }, [state]);
 
   const hasManual = options.breB || options.nequi || options.bank;
-  if (!options.pse && !hasManual) return null;
+  // Sin medios publicados: decirle a la familia qué hacer, en vez de dejar solo el formulario de reporte.
+  if (!options.pse && !hasManual) {
+    return (
+      <section className="grid gap-3 rounded-2xl border border-line bg-white p-6 shadow-xs">
+        <h3 className="flex items-center gap-2 text-base font-extrabold text-navy">
+          <CreditCard className="size-4 text-cobalt" aria-hidden /> Paga tu matrícula · {formatCop(amountCop)}
+        </h3>
+        <p className="text-sm text-ink-2">
+          Secretaría te comparte los datos oficiales de pago. Escríbenos con tu código{" "}
+          <strong className="font-mono text-navy">{trackingCode}</strong> y, cuando pagues, reporta la referencia abajo.
+        </p>
+        <p className="text-xs text-muted">
+          Por tu seguridad, paga solo a las cuentas que te dé el colegio por WhatsApp o al {SCHOOL_PHONE_DISPLAY}.
+        </p>
+        <a
+          href={schoolWhatsAppUrl(`Hola, quiero pagar la matrícula. Mi código de radicado es ${trackingCode}.`)}
+          target="_blank"
+          rel="noopener noreferrer"
+          className={pillButtonClass({ variant: "navy", size: "sm", className: "justify-self-start" })}
+        >
+          <MessageCircle className="size-4" aria-hidden /> Pedir datos por WhatsApp
+        </a>
+      </section>
+    );
+  }
 
   return (
     <section className="grid gap-4 rounded-2xl border border-line bg-white p-6 shadow-xs">

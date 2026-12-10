@@ -1,17 +1,45 @@
 "use client";
 
-import { ArrowRight, Check, Copy, KeyRound, Landmark, Loader2, Lock, Smartphone, Upload, X } from "lucide-react";
+import { ArrowRight, CalendarRange, Check, Copy, KeyRound, Landmark, Loader2, Lock, MessageCircle, Smartphone, Upload, X } from "lucide-react";
 import { useActionState, useEffect, useId, useState } from "react";
 import { Chip } from "@/components/ui/Chip";
 import { pillButtonClass } from "@/components/ui/PillButton";
 import { emitToast } from "@/components/ui/ToastViewport";
+import { schoolWhatsAppUrl } from "@/modules/core/school-contact";
 import { formatCop, PAYMENT_CHANNEL_LABELS } from "@/modules/matriculas/catalog";
 import type { FamilyChargeReport } from "@/modules/siga/cartera/collection-queries";
 import { startChargeCheckoutAction, type CheckoutState } from "@/modules/siga/cartera/online-actions";
+import { monthsLabel } from "@/modules/siga/cartera/multi-month-rules";
 import { BRE_B_KEY_LABELS, type BreBKeyType, type FamilyPaymentOptions } from "@/modules/siga/cartera/payment-methods";
 import { reportChargePaymentAction, type ReportActionState } from "@/modules/siga/cartera/report-actions";
 
 type Method = "pse" | "breb" | "nequi" | "bank";
+
+/** Una cuota que se puede sumar al pago (la primera es la que abrió la familia). */
+export interface PayMonth {
+  id: string;
+  concept: string;
+  pendingCop: number;
+  dueDate: string;
+}
+
+/** «Pensión Febrero 2026» → «Febrero»; «Matrícula anual 2026» → «Matrícula». */
+function shortMonth(concept: string): string {
+  const m = concept.match(/Pensi[oó]n\s+(\p{L}+)/u);
+  if (m) return m[1]!;
+  return concept.startsWith("Matr") ? "Matrícula" : concept;
+}
+
+/** Un campo oculto por cuota: el servidor valida que sean meses seguidos y calcula el total. */
+function ChargeIdFields({ ids }: { ids: string[] }) {
+  return (
+    <>
+      {ids.map((id) => (
+        <input key={id} type="hidden" name="chargeIds" value={id} />
+      ))}
+    </>
+  );
+}
 
 /** Campo de archivo con botón propio: se ve igual en iOS, Android, Windows y macOS. */
 const FILE_INPUT_CLASS =
@@ -108,6 +136,9 @@ function HiddenFields({ fields }: { fields: Record<string, string> }) {
 /**
  * Pago de una cuota para la familia: PSE en línea (se abona solo) o llave
  * Bre-B / Nequi / transferencia (se reporta y Secretaría lo verifica).
+ *
+ * Con `months` la familia puede adelantar los meses siguientes en un solo
+ * pago: elige hasta qué mes paga y ve el total antes de pagar.
  */
 export function FamilyPayPanel({
   chargeId,
@@ -119,6 +150,7 @@ export function FamilyPayPanel({
   reports,
   today,
   onClose,
+  months,
   checkoutAction = startChargeCheckoutAction,
   reportAction = reportChargePaymentAction,
   hiddenFields,
@@ -133,6 +165,8 @@ export function FamilyPayPanel({
   reports: FamilyChargeReport[];
   today: string;
   onClose: () => void;
+  /** Esta cuota y las siguientes que se pueden pagar juntas, en orden (la primera es esta). */
+  months?: PayMonth[];
   /** Portal público: acciones que identifican con documentos en lugar de sesión. */
   checkoutAction?: (prev: CheckoutState, formData: FormData) => Promise<CheckoutState>;
   reportAction?: (prev: ReportActionState, formData: FormData) => Promise<ReportActionState>;
@@ -157,6 +191,12 @@ export function FamilyPayPanel({
     status: "idle",
   });
   const pendingReport = reports.find((r) => r.status === "PENDING");
+  const run: PayMonth[] = months && months.length > 0 ? months : [{ id: chargeId, concept, pendingCop, dueDate }];
+  const [count, setCount] = useState(1);
+  const chosen = run.slice(0, count);
+  const totalCop = chosen.reduce((sum, m) => sum + m.pendingCop, 0);
+  const label = monthsLabel(chosen.map((m) => m.concept));
+  const multi = chosen.length > 1;
 
   useEffect(() => {
     if (checkout.status === "ready" && checkout.url) window.location.assign(checkout.url);
@@ -174,12 +214,16 @@ export function FamilyPayPanel({
   const defaultChannel = method === "nequi" ? "NEQUI" : method === "bank" ? "BANK_TRANSFER" : "BRE_B";
 
   return (
-    <section className="grid gap-4 rounded-2xl border border-cobalt/25 bg-cloud/50 p-4 sm:p-5" aria-label={`Pagar ${concept}`}>
+    <section className="grid gap-4 rounded-2xl border border-cobalt/25 bg-cloud/50 p-4 sm:p-5" aria-label={`Pagar ${label}`}>
       <header className="flex items-start justify-between gap-3">
         <div>
-          <p className="text-xs font-bold text-muted uppercase">Pagar {concept}</p>
-          <p className="text-2xl font-black text-navy tabular">{formatCop(pendingCop)}</p>
-          <p className="text-xs text-muted">Vence el {dueDate}</p>
+          <p className="text-xs font-bold text-muted uppercase">Pagar {label}</p>
+          <p className="text-2xl font-black text-navy tabular" aria-live="polite">
+            {formatCop(totalCop)}
+          </p>
+          <p className="text-xs text-muted">
+            {multi ? `${chosen.length} meses · el primero vence el ${dueDate}` : `Vence el ${dueDate}`}
+          </p>
         </div>
         <button type="button" onClick={onClose} className="grid size-9 place-items-center rounded-control text-muted hover:bg-white">
           <X className="size-4" aria-hidden />
@@ -192,6 +236,60 @@ export function FamilyPayPanel({
           Ya reportaste un pago de {formatCop(pendingReport.amountCop)} ({PAYMENT_CHANNEL_LABELS[pendingReport.channel]},
           comprobante {pendingReport.referenceCode}). Secretaría lo está verificando: no necesitas pagar de nuevo.
         </p>
+      )}
+
+      {run.length > 1 && (
+        <fieldset className="grid gap-2.5 rounded-control border border-line bg-white p-3">
+          <legend className="flex items-center gap-1.5 px-1 text-sm font-extrabold text-navy">
+            <CalendarRange className="size-4 text-cobalt" aria-hidden /> ¿Cuántos meses quieres pagar?
+          </legend>
+          <p className="text-xs text-ink-2">
+            Puedes adelantar los meses siguientes en un solo pago. Toca hasta qué mes quieres pagar.
+          </p>
+          <ul className="flex flex-wrap gap-1.5">
+            {run.map((m, i) => {
+              const on = i < count;
+              return (
+                <li key={m.id}>
+                  <button
+                    type="button"
+                    aria-pressed={on}
+                    // Tocar el último mes elegido lo quita; tocar otro elige hasta ese mes.
+                    onClick={() => setCount(i > 0 && i === count - 1 ? i : i + 1)}
+                    className={`inline-flex min-h-10 items-center gap-1.5 rounded-pill border px-3 py-1.5 text-xs font-bold ${
+                      on ? "border-navy bg-navy text-white" : "border-line-2 bg-white text-navy hover:bg-cloud"
+                    }`}
+                  >
+                    {on && <Check className="size-3.5" aria-hidden />}
+                    {shortMonth(m.concept)}
+                    <span className={`tabular ${on ? "text-white/80" : "text-muted"}`}>{formatCop(m.pendingCop)}</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2 text-sm">
+            <p className="text-ink-2" aria-live="polite">
+              {count} {count === 1 ? "mes" : "meses"} · Total <strong className="text-navy tabular">{formatCop(totalCop)}</strong>
+            </p>
+            <div className="flex gap-1.5">
+              {count > 1 && (
+                <button type="button" onClick={() => setCount(1)} className="rounded-control px-2.5 py-1.5 text-xs font-bold text-muted hover:bg-cloud">
+                  Solo este mes
+                </button>
+              )}
+              {count < run.length && (
+                <button
+                  type="button"
+                  onClick={() => setCount(run.length)}
+                  className="rounded-control border border-cobalt/30 px-2.5 py-1.5 text-xs font-bold text-cobalt hover:bg-cloud"
+                >
+                  Pagar los {run.length} meses
+                </button>
+              )}
+            </div>
+          </div>
+        </fieldset>
       )}
 
       {methods.length === 0 ? (
@@ -218,12 +316,14 @@ export function FamilyPayPanel({
           {method === "pse" &&
             (options.pse ? (
               <form action={startCheckout} className="grid gap-3">
-                <input type="hidden" name="chargeId" value={chargeId} />
+                <ChargeIdFields ids={chosen.map((m) => m.id)} />
                 {hiddenFields && <HiddenFields fields={hiddenFields} />}
                 <dl className="grid gap-1 rounded-control border border-line bg-white px-3 py-2.5 text-sm">
                   <div className="flex justify-between gap-3">
                     <dt className="text-ink-2">Concepto</dt>
-                    <dd className="text-right font-bold text-navy">{concept}</dd>
+                    <dd className="text-right font-bold text-navy">
+                      {multi ? chosen.map((m) => shortMonth(m.concept)).join(", ") : concept}
+                    </dd>
                   </div>
                   <div className="flex justify-between gap-3">
                     <dt className="text-ink-2">Referencia</dt>
@@ -231,7 +331,7 @@ export function FamilyPayPanel({
                   </div>
                   <div className="mt-1 flex justify-between gap-3 border-t border-line pt-2">
                     <dt className="font-bold text-navy">Total a pagar</dt>
-                    <dd className="text-lg font-black text-navy tabular">{formatCop(pendingCop)}</dd>
+                    <dd className="text-lg font-black text-navy tabular">{formatCop(totalCop)}</dd>
                   </div>
                 </dl>
                 <button
@@ -240,7 +340,7 @@ export function FamilyPayPanel({
                   className="inline-flex min-h-13 w-full items-center justify-center gap-3 rounded-control bg-[#0b4f9c] px-5 py-3 text-base font-extrabold text-white shadow-sm transition-colors hover:bg-[#093f7d] focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-[#0b4f9c] disabled:opacity-70"
                 >
                   {starting ? <Loader2 className="size-5 animate-spin" aria-hidden /> : <PseMark />}
-                  {starting ? "Conectando con tu banco…" : `Pagar ${formatCop(pendingCop)} con PSE`}
+                  {starting ? "Conectando con tu banco…" : `Pagar ${formatCop(totalCop)} con PSE`}
                   {!starting && <ArrowRight className="size-5" aria-hidden />}
                 </button>
                 <p className="flex items-start gap-1.5 text-xs text-ink-2">
@@ -257,12 +357,30 @@ export function FamilyPayPanel({
                   aria-describedby={`${id}-pse-off`}
                   className="inline-flex min-h-13 w-full cursor-not-allowed items-center justify-center gap-3 rounded-control bg-bg-2 px-5 py-3 text-base font-extrabold text-muted"
                 >
-                  <PseMark /> Pagar {formatCop(pendingCop)} con PSE
+                  <PseMark /> Pagar {formatCop(totalCop)} con PSE
                 </button>
-                <p id={`${id}-pse-off`} className="text-xs text-ink-2">
-                  El pago por PSE se habilita en cuanto Tesorería active la pasarela. Mientras tanto puedes pagar con Bre-B,
-                  Nequi o transferencia y reportarlo aquí mismo.
-                </p>
+                {options.breB || options.nequi || options.bank ? (
+                  <p id={`${id}-pse-off`} className="text-xs text-ink-2">
+                    El pago por PSE se habilita en cuanto Tesorería active la pasarela. Mientras tanto puedes pagar con
+                    Bre-B, Nequi o transferencia y reportarlo aquí mismo.
+                  </p>
+                ) : (
+                  // Sin medios publicados: indicar a quién pedir los datos oficiales (nunca dejar a la familia sin salida).
+                  <div id={`${id}-pse-off`} className="grid gap-2 text-xs text-ink-2">
+                    <p>
+                      El pago en línea aún no está activo. Pide a Secretaría los datos oficiales de pago y, cuando pagues,
+                      reporta la referencia aquí mismo. Paga solo a las cuentas que te dé el colegio.
+                    </p>
+                    <a
+                      href={schoolWhatsAppUrl("Hola, quiero pagar la pensión y necesito los datos oficiales de pago.")}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className={pillButtonClass({ variant: "navy", size: "sm", className: "justify-self-start" })}
+                    >
+                      <MessageCircle className="size-4" aria-hidden /> Pedir datos por WhatsApp
+                    </a>
+                  </div>
+                )}
               </div>
             ))}
           {method === "breb" && options.breB && (
@@ -292,19 +410,40 @@ export function FamilyPayPanel({
           {method && method !== "pse" && (
             <>
               <CopyValue label="Referencia para la descripción" value={reference} />
+              {multi && (
+                <p className="text-xs text-ink-2">
+                  Haz <strong>una sola transferencia por {formatCop(totalCop)}</strong> con esta referencia y repórtala abajo:
+                  Secretaría abonará los {chosen.length} meses.
+                </p>
+              )}
               {options.instructions && <p className="text-xs text-ink-2">{options.instructions}</p>}
 
               <form action={sendReport} className="grid gap-3 rounded-control border border-line bg-white p-3">
                 <p className="flex items-center gap-1.5 text-sm font-extrabold text-navy">
                   <Upload className="size-4 text-cobalt" aria-hidden /> ¿Ya pagaste? Repórtalo aquí
                 </p>
-                <input type="hidden" name="chargeId" value={chargeId} />
+                <ChargeIdFields ids={chosen.map((m) => m.id)} />
                 <input type="hidden" name="channel" value={defaultChannel} />
                 {hiddenFields && <HiddenFields fields={hiddenFields} />}
                 <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                   <label className="grid gap-1 text-xs font-bold text-muted" htmlFor={`${id}-amt`}>
                     Valor pagado
-                    <input id={`${id}-amt`} name="amountCop" inputMode="numeric" required defaultValue={pendingCop} className="input min-h-10 text-sm font-bold tabular" />
+                    <input
+                      key={totalCop}
+                      id={`${id}-amt`}
+                      name="amountCop"
+                      inputMode="numeric"
+                      required
+                      defaultValue={totalCop}
+                      readOnly={multi}
+                      aria-describedby={multi ? `${id}-amt-hint` : undefined}
+                      className={`input min-h-10 text-sm font-bold tabular ${multi ? "bg-bg-2" : ""}`}
+                    />
+                    {multi && (
+                      <span id={`${id}-amt-hint`} className="font-normal text-muted">
+                        Total de los {chosen.length} meses.
+                      </span>
+                    )}
                   </label>
                   <label className="grid gap-1 text-xs font-bold text-muted" htmlFor={`${id}-ref`}>
                     N.º de comprobante

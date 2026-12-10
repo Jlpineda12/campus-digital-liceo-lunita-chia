@@ -1,8 +1,9 @@
-import { ArrowLeft, CalendarClock, LaptopMinimal, ShieldCheck } from "lucide-react";
+import { ArrowLeft, CalendarClock, FileSearch, LaptopMinimal, ShieldCheck, Wallet } from "lucide-react";
 import Link from "next/link";
 import type { CSSProperties, ReactNode } from "react";
 import { LunitaCharacter } from "@/components/brand/LunitaCharacter";
 import { LunitaMark } from "@/components/brand/LunitaMark";
+import { pillButtonClass } from "@/components/ui/PillButton";
 import { daysUntil, EARLY_BIRD_DEADLINE_2027 } from "@/modules/matriculas/discount-policy";
 import "./matriculas-hero.css";
 
@@ -123,6 +124,15 @@ export function MatriculasHero({ today, hasSession }: { today: string; hasSessio
               <ShieldCheck aria-hidden /> Datos protegidos (Ley 1581)
             </li>
           </ul>
+          {/* Atajos: las familias que ya estudian aquí van directo, sin bajar por toda la página. */}
+          <nav aria-label="Atajos" className="mt-5 flex flex-wrap gap-2.5">
+            <Link href="/matriculas?seccion=pagos#tareas" className={pillButtonClass({ variant: "navy", size: "sm" })}>
+              <Wallet className="size-4" aria-hidden /> Pagar pensiones
+            </Link>
+            <Link href="/matriculas?seccion=expediente#tareas" className={pillButtonClass({ variant: "outline", size: "sm" })}>
+              <FileSearch className="size-4" aria-hidden /> Continuar mi proceso
+            </Link>
+          </nav>
         </div>
 
         <div className="mhero__portal" aria-hidden>

@@ -9,6 +9,7 @@ import { saveCourseLogrosAction } from "@/modules/siga/siee-grades/actions";
 import { DIMENSION_HINTS, DIMENSION_LABELS, type SieeDimension } from "@/modules/siga/siee-grades/calculator";
 import { getSuggestedLogro, MAX_LOGRO_LENGTH, parseLogroLines } from "@/modules/siga/siee-grades/logros";
 import type { CopyableLogroSource } from "@/modules/siga/siee-grades/queries";
+import { stableDateTimeFormat } from "@/components/ui/stable-date-format";
 
 export interface LogrosEditorProps {
   courseAssignmentId: string;
@@ -27,7 +28,7 @@ export interface LogrosEditorProps {
   copySources: CopyableLogroSource[];
 }
 
-const timeFormat = new Intl.DateTimeFormat("es-CO", { hour: "numeric", minute: "2-digit" });
+const timeFormat = stableDateTimeFormat("es-CO", { hour: "numeric", minute: "2-digit" });
 
 /**
  * Editor rápido y limpio de logros por asignatura y periodo.

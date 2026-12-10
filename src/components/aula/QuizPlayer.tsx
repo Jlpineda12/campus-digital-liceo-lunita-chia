@@ -29,6 +29,7 @@ import { QuestionReview } from "./quiz/QuestionReview";
 import "./quiz/quiz-stage.css";
 import { QuizCelebration } from "./quiz/QuizCelebration";
 import { exitFullscreen, QuizStage, type StageOutcome } from "./quiz/QuizStage";
+import { stableDateTimeFormat } from "@/components/ui/stable-date-format";
 
 const INITIAL: AulaActionState = { status: "idle" };
 
@@ -38,7 +39,7 @@ function useIsClient(): boolean {
   return useSyncExternalStore(noopSubscribe, () => true, () => false);
 }
 
-const dateFormat = new Intl.DateTimeFormat("es-CO", {
+const dateFormat = stableDateTimeFormat("es-CO", {
   day: "numeric",
   month: "short",
   hour: "numeric",

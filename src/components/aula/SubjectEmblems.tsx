@@ -68,7 +68,7 @@ export function SubjectEmblemCard({
       className="rounded-card border border-line bg-white p-4 shadow-2xs"
     >
       <div className="mb-3 flex items-baseline justify-between gap-2">
-        <h3 className="text-sm font-extrabold text-navy">{title ?? set.subjectName}</h3>
+        <h2 className="text-sm font-extrabold text-navy">{title ?? set.subjectName}</h2>
         <span className="text-xs font-bold text-muted tabular">
           {set.earnedCount}/{set.emblems.length}
         </span>

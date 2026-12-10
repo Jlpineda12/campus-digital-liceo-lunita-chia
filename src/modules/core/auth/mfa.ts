@@ -1,12 +1,11 @@
 import "server-only";
-import { and, eq, gt, lt } from "drizzle-orm";
-import { cookies } from "next/headers";
+import { eq } from "drizzle-orm";
 import QRCode from "qrcode";
 import { cache } from "react";
 import { db } from "@/db";
-import { mfaLoginChallenges, userMfa } from "@/db/schema";
+import { userMfa } from "@/db/schema";
 import { openSecret, sealSecret } from "@/modules/core/security/server-keys";
-import { generateToken, hashToken, isWellFormedToken } from "./tokens";
+import { hashToken } from "./tokens";
 import {
   generateRecoveryCodes,
   generateTotpSecret,
@@ -17,7 +16,8 @@ import {
 } from "./totp";
 
 /**
- * Autenticador TOTP del personal (segundo factor de «posesión»).
+ * App autenticadora TOTP del personal: opción AVANZADA y opcional (el segundo
+ * paso normal es la llave de acceso o el código al correo, `second-factor.ts`).
  *
  * - El secreto se cifra con AES-256-GCM (llave propia derivada del secreto del
  *   servidor) y el id del usuario como dato autenticado.
@@ -26,9 +26,6 @@ import {
  * - Códigos de recuperación: 10, de un solo uso, guardados como SHA-256.
  */
 const SECRET_PURPOSE = "mfa-totp-secret-v1";
-export const MFA_LOGIN_COOKIE = "lunita_mfa";
-export const MFA_LOGIN_TTL_MS = 5 * 60 * 1000;
-export const MFA_LOGIN_MAX_ATTEMPTS = 5;
 
 export interface MfaState {
   enabled: boolean;
@@ -124,61 +121,4 @@ export async function regenerateRecoveryCodes(userId: string): Promise<string[]>
 
 export async function removeMfa(userId: string): Promise<void> {
   await db.delete(userMfa).where(eq(userMfa.userId, userId));
-}
-
-/* ------------------------- Ingreso en dos pasos ------------------------- */
-
-const cookieOptions = {
-  httpOnly: true,
-  secure: process.env.NODE_ENV === "production",
-  sameSite: "lax" as const,
-  path: "/",
-  maxAge: MFA_LOGIN_TTL_MS / 1000,
-};
-
-/** La contraseña fue correcta: falta el código. Se guarda el reto, no la sesión. */
-export async function startMfaLoginChallenge(userId: string, next: string | null, ip: string | null): Promise<void> {
-  const token = generateToken();
-  await db.delete(mfaLoginChallenges).where(lt(mfaLoginChallenges.expiresAt, new Date()));
-  await db.delete(mfaLoginChallenges).where(eq(mfaLoginChallenges.userId, userId));
-  await db.insert(mfaLoginChallenges).values({
-    id: hashToken(token),
-    userId,
-    next,
-    expiresAt: new Date(Date.now() + MFA_LOGIN_TTL_MS),
-    ipAddress: ip,
-  });
-  (await cookies()).set(MFA_LOGIN_COOKIE, token, cookieOptions);
-}
-
-export async function getMfaLoginChallenge(): Promise<{ id: string; userId: string; next: string | null; attempts: number } | null> {
-  const token = (await cookies()).get(MFA_LOGIN_COOKIE)?.value;
-  if (!token || !isWellFormedToken(token)) return null;
-  const [row] = await db
-    .select({
-      id: mfaLoginChallenges.id,
-      userId: mfaLoginChallenges.userId,
-      next: mfaLoginChallenges.next,
-      attempts: mfaLoginChallenges.attempts,
-    })
-    .from(mfaLoginChallenges)
-    .where(and(eq(mfaLoginChallenges.id, hashToken(token)), gt(mfaLoginChallenges.expiresAt, new Date())))
-    .limit(1);
-  return row ?? null;
-}
-
-/** Suma un intento fallido; al quinto el reto se borra y hay que volver a la contraseña. */
-export async function failMfaLoginChallenge(challengeId: string, attempts: number): Promise<boolean> {
-  if (attempts + 1 >= MFA_LOGIN_MAX_ATTEMPTS) {
-    await db.delete(mfaLoginChallenges).where(eq(mfaLoginChallenges.id, challengeId));
-    (await cookies()).delete(MFA_LOGIN_COOKIE);
-    return true;
-  }
-  await db.update(mfaLoginChallenges).set({ attempts: attempts + 1 }).where(eq(mfaLoginChallenges.id, challengeId));
-  return false;
-}
-
-export async function clearMfaLoginChallenge(challengeId?: string): Promise<void> {
-  if (challengeId) await db.delete(mfaLoginChallenges).where(eq(mfaLoginChallenges.id, challengeId));
-  (await cookies()).delete(MFA_LOGIN_COOKIE);
 }

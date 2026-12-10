@@ -563,6 +563,17 @@
     --on-solid: #fff;
     border-color: rgb(255 255 255 / 0.6);
   }
+  /* Dentro de una tarjeta blanca sobre fondo oscuro vuelve el contorno normal
+     (si no, el botón quedaba transparente con texto blanco: invisible). */
+  .block-navy .card .btn-outline,
+  .block-cobalt .card .btn-outline {
+    --c: #fff;
+    --cd: var(--line);
+    --solid: #fff;
+    --on-c: var(--navy);
+    --on-solid: var(--navy);
+    border-color: var(--line-2);
+  }
   [data-stage="bachillerato"] .btn,
   [data-stage="institucional"] .btn {
     --btn-bg: var(--solid);

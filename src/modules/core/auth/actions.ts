@@ -26,7 +26,7 @@ import {
   requestResetSchema,
   selectChildSchema,
 } from "./schemas";
-import { getMfaState, startMfaLoginChallenge } from "./mfa";
+import { getFactorSummary, hasAnyFactor, isTrustedDevice, secondFactorRequired, startChallenge } from "./second-factor";
 import { createSession, destroySession, getRequestMeta } from "./session";
 import { findUserForLogin, findUserIdByDocument } from "./users";
 
@@ -111,10 +111,21 @@ export async function loginAction(_prev: LoginState, formData: FormData): Promis
     return { status: "error", message: GUARDIAN_NO_ACCESS, identifier: rawIdentifier };
   }
 
-  // Segundo factor: con autenticador activo, la contraseña correcta solo abre el
-  // paso del código (5 min, 5 intentos). La sesión se crea al verificarlo.
-  if ((await getMfaState(user.id)).enabled) {
-    await startMfaLoginChallenge(user.id, resolvePostLoginPath({ next, modulo }), ip);
+  // Segundo paso (sin instalar apps): huella / Face ID / PIN del equipo o código
+  // al correo. Obligatorio para administración y para quien ya registró una llave.
+  // La contraseña correcta solo abre ese paso (10 min, 5 intentos); la sesión se
+  // crea al verificarlo. Un «equipo de confianza» (30 días) lo omite.
+  const factors = await getFactorSummary(user.id);
+  if (secondFactorRequired(user.role, factors) && !(await isTrustedDevice(user.id))) {
+    if (!hasAnyFactor(factors)) {
+      return {
+        status: "error",
+        message:
+          "Para entrar con esta cuenta necesitamos enviarte un código, pero no tiene correo registrado. Pide a otra persona de administración que lo agregue.",
+        identifier: rawIdentifier,
+      };
+    }
+    await startChallenge("login", user.id, resolvePostLoginPath({ next, modulo }));
     redirect("/login/verificacion");
   }
 

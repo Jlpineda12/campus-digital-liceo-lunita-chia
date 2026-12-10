@@ -99,6 +99,11 @@ export const sessions = pgTable(
     createdAt: createdAt(),
     ipAddress: text("ip_address"),
     userAgent: text("user_agent"),
+    /**
+     * Identidad confirmada hace poco (llave de acceso o código al correo): las
+     * acciones delicadas, como cambiar las cuentas de recaudo, la exigen.
+     */
+    elevatedUntil: timestamptz("elevated_until"),
   },
   (t) => [
     index("sessions_user_idx").on(t.userId),

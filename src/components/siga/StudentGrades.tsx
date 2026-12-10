@@ -130,10 +130,10 @@ export function StudentGrades({ subjects, scale }: { subjects: StudentSubjectGra
                     <summary className="flex cursor-pointer list-none items-center gap-3.5 px-5 py-3.5">
                       <StheamiBadge pillar={subject.pillar} />
                       <div className="min-w-0 flex-1">
-                        <span className="block truncate font-bold text-navy">{subject.subjectName}</span>
-                        <span className="mt-0.5 flex items-center gap-1.5 text-xs text-muted">
+                        <span className="line-clamp-2 leading-snug font-bold text-navy">{subject.subjectName}</span>
+                        <span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs text-muted">
                           <UserRound className="size-3.5 shrink-0" aria-hidden />
-                          <span className="truncate">{subject.teacherName ?? "Docente por asignar"}</span>
+                          <span>{subject.teacherName ?? "Docente por asignar"}</span>
                           <span aria-hidden>·</span>
                           <span>{PILLAR_META[subject.pillar].name}</span>
                         </span>

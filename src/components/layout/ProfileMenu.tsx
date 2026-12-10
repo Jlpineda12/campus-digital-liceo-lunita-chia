@@ -88,7 +88,9 @@ export function ProfileMenu({ user }: { user: CampusShellData["user"] }) {
           aria-haspopup="menu"
           className="flex items-center gap-2.5 rounded-pill border border-transparent py-1 pr-2.5 pl-1 transition-colors hover:border-line hover:bg-bg-2"
         >
-          <Avatar initials={user.initials} src={user.avatarUrl} alt={user.fullName} size="sm" />
+          <Avatar initials={user.initials} src={user.avatarUrl} size="sm" />
+          {/* En pantallas pequeñas solo se ve el avatar: el nombre queda para lectores de pantalla. */}
+          <span className="sr-only xl:hidden">Mi cuenta: {user.fullName}</span>
           <span className="hidden max-w-36 text-left leading-tight xl:block">
             <span className="block truncate text-xs font-extrabold text-navy">{user.fullName}</span>
             <span className="block truncate text-[0.68rem] font-semibold text-muted">
@@ -136,7 +138,7 @@ export function ProfileMenu({ user }: { user: CampusShellData["user"] }) {
             {user.role === "STUDENT" && (
               // La cuenta del estudiante no muestra montos: los pagos se hacen en el portal público.
               <a
-                href="/matriculas?seccion=pagos"
+                href="/matriculas?seccion=pagos#tareas"
                 role="menuitem"
                 className="flex w-full items-center gap-2.5 rounded-control px-3 py-2 text-left text-sm font-semibold text-navy no-underline transition-colors hover:bg-cloud"
               >
@@ -146,13 +148,13 @@ export function ProfileMenu({ user }: { user: CampusShellData["user"] }) {
             )}
             {canUseMfa(user.role) && (
               <Link
-                href="/seguridad/autenticador"
+                href="/seguridad"
                 role="menuitem"
                 onClick={() => setMenuOpen(false)}
                 className="flex w-full items-center gap-2.5 rounded-control px-3 py-2 text-left text-sm font-semibold text-navy no-underline transition-colors hover:bg-cloud"
               >
                 <ShieldCheck className="size-4 text-cobalt" aria-hidden />
-                Autenticador (2 pasos)
+                Seguridad de ingreso
               </Link>
             )}
             {can(user.role, "notifications.log") && (

@@ -1,5 +1,6 @@
 "use client";
 
+import { PlaceSelect } from "@/components/forms/PlaceSelect";
 import {
   AlertCircle,
   ArrowLeft,
@@ -504,7 +505,6 @@ export function AdmissionApplyWizard({
                     onClick={() => goTo(i)}
                     disabled={!reachable}
                     aria-current={current ? "step" : undefined}
-                    aria-label={`Paso ${i + 1}: ${s.title}${done ? " (completado)" : ""}`}
                     className="group grid w-full gap-2 rounded-xl p-1 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cobalt disabled:cursor-not-allowed sm:p-1.5"
                   >
                     <span
@@ -512,19 +512,33 @@ export function AdmissionApplyWizard({
                         done || current ? "bg-cobalt" : "bg-line"
                       }`}
                     />
+                    {/* Nombre por contenido (contiene el texto visible, WCAG 2.5.3); en celular solo se ve la barra. */}
+                    <span className="sr-only sm:hidden">
+                      Paso {i + 1}: {s.title}
+                      {done ? " (completado)" : ""}
+                    </span>
                     <span className="hidden items-center gap-2 sm:flex">
+                      <span className="sr-only">Paso </span>
                       <span
                         className={`grid size-6 shrink-0 place-items-center rounded-lg text-xs font-black transition-colors ${
                           done ? "bg-green-solid text-white" : current ? "bg-cobalt text-yellow" : "bg-bg-2 text-muted"
                         }`}
                       >
-                        {done ? <Check className="size-3.5" aria-hidden /> : i + 1}
+                        {done ? (
+                          <>
+                            <Check className="size-3.5" aria-hidden />
+                            <span className="sr-only">{i + 1}</span>
+                          </>
+                        ) : (
+                          i + 1
+                        )}
                       </span>
                       <span
                         className={`min-w-0 text-[0.7rem] leading-tight font-extrabold ${current ? "text-navy" : "text-muted"}`}
                       >
                         {s.title}
                       </span>
+                      {done && <span className="sr-only"> (completado)</span>}
                     </span>
                   </button>
                 </li>
@@ -768,17 +782,25 @@ export function AdmissionApplyWizard({
               <Field id={`${id}-bc`} label="País de nacimiento" required error={errors.birthCountry}>
                 {(a) => <input {...a} name="birthCountry" required defaultValue="Colombia" className={inputClass} />}
               </Field>
-              <Field id={`${id}-bd`} label="Departamento de nacimiento" error={errors.birthDepartment}>
-                {(a) => <input {...a} name="birthDepartment" placeholder="Ej. Cundinamarca" className={inputClass} />}
-              </Field>
-              <Field id={`${id}-bm`} label="Municipio de nacimiento" error={errors.birthMunicipality}>
-                {(a) => <input {...a} name="birthMunicipality" placeholder="Ej. Chía" className={inputClass} />}
-              </Field>
-              <Field id={`${id}-rm`} label="Municipio donde vive" required error={errors.residenceMunicipality}>
-                {(a) => (
-                  <input {...a} name="residenceMunicipality" required defaultValue="Chía" className={inputClass} />
-                )}
-              </Field>
+              <PlaceSelect
+                idBase={`${id}-birth`}
+                departmentName="birthDepartment"
+                municipalityName="birthMunicipality"
+                departmentLabel="Departamento de nacimiento"
+                municipalityLabel="Municipio de nacimiento"
+                error={errors.birthMunicipality ?? errors.birthDepartment}
+                inputClass={inputClass}
+              />
+              <PlaceSelect
+                idBase={`${id}-res`}
+                municipalityName="residenceMunicipality"
+                departmentLabel="Departamento donde vive"
+                municipalityLabel="Municipio donde vive"
+                defaultMunicipality="25175"
+                required
+                error={errors.residenceMunicipality}
+                inputClass={inputClass}
+              />
               <Field
                 id={`${id}-zone`}
                 label="Zona"

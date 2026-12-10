@@ -2,28 +2,18 @@ import "server-only";
 import { notFound, redirect } from "next/navigation";
 import { can, type Permission } from "./permissions";
 import type { Role } from "./roles";
-import { getMfaState } from "./mfa";
-import { mfaRequiredFor } from "./mfa-policy";
 import { getSession, type SessionUser } from "./session";
-
-/** Ruta donde el personal activa el autenticador obligatorio. */
-export const MFA_SETUP_PATH = "/seguridad/autenticador";
 
 /**
  * Exige sesión válida; si no hay, envía a `/login`.
  *
- * Si el rol exige autenticador (ADMIN, ver `mfa-policy.ts`) y aún no lo
- * activó, toda página y Server Action protegida lo envía a configurarlo:
- * nadie maneja cartera ni usuarios solo con contraseña. La página de
- * configuración pasa `{ allowPendingMfa: true }`.
+ * El segundo paso de administración ya no exige instalar nada: se pide al
+ * ingresar (huella / Face ID / PIN o código al correo, ver `second-factor.ts`),
+ * así que una sesión válida de ADMIN ya pasó por él.
  */
-export async function requireSession(options: { allowPendingMfa?: boolean } = {}): Promise<SessionUser> {
+export async function requireSession(): Promise<SessionUser> {
   const session = await getSession();
   if (!session) redirect("/login");
-  if (!options.allowPendingMfa && mfaRequiredFor(session.user.role)) {
-    const mfa = await getMfaState(session.user.id);
-    if (!mfa.enabled) redirect(MFA_SETUP_PATH);
-  }
   return session.user;
 }
 

@@ -1,7 +1,8 @@
 "use client";
 
-import { CheckCircle2, Download, ExternalLink, FileWarning, ListChecks, Pencil, Search, Upload } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Download, ExternalLink, FileSpreadsheet, FileWarning, ListChecks, Pencil, Search, Upload } from "lucide-react";
 import { useActionState, useEffect, useRef, useState } from "react";
+import { PlaceSelect } from "@/components/forms/PlaceSelect";
 import { Chip } from "@/components/ui/Chip";
 import { pillButtonClass } from "@/components/ui/PillButton";
 import { emitToast } from "@/components/ui/ToastViewport";
@@ -21,6 +22,7 @@ import {
   VICTIM_OPTIONS,
   ZONE_LABELS,
 } from "@/modules/matriculas/simat";
+import { INDIGENOUS_PEOPLES, VICTIM_TYPES } from "@/modules/matriculas/simat-anexo5a";
 import {
   markSimatBatchReportedAction,
   type SimatActionState,
@@ -29,13 +31,14 @@ import {
 } from "@/modules/matriculas/simat-actions";
 import type { SimatBoardRow } from "@/modules/matriculas/simat-queries";
 
-type Filter = "READY" | "MISSING" | "REPORTED" | "OBSERVED" | "NOT_ENROLLED" | "ALL";
+type Filter = "READY" | "ERRORS" | "REPORTED" | "OBSERVED" | "NOT_ENROLLED" | "ALL";
 
-const isReady = (r: SimatBoardRow) => r.status === "ENROLLED" && r.simatStatus === "PENDING" && r.missing.length === 0;
+/** Igual que `isSimatReady` del servidor: matriculado, pendiente y sin errores para el SIMAT. */
+const isReady = (r: SimatBoardRow) => r.status === "ENROLLED" && r.simatStatus === "PENDING" && r.simatErrors.length === 0;
 
 const FILTERS: Array<{ key: Filter; label: string; test: (r: SimatBoardRow) => boolean }> = [
   { key: "READY", label: "Listos para cargar", test: isReady },
-  { key: "MISSING", label: "Faltan datos", test: (r) => r.simatStatus === "PENDING" && r.missing.length > 0 },
+  { key: "ERRORS", label: "Con errores", test: (r) => r.status === "ENROLLED" && r.simatStatus === "PENDING" && r.simatErrors.length > 0 },
   { key: "REPORTED", label: "Registrados", test: (r) => r.simatStatus === "REPORTED" },
   { key: "OBSERVED", label: "Con novedad", test: (r) => r.simatStatus === "OBSERVED" },
   { key: "NOT_ENROLLED", label: "Aún sin formalizar", test: (r) => r.status !== "ENROLLED" },
@@ -82,10 +85,10 @@ export function SimatBoard({
     <div className="grid gap-5">
       <ol className="grid gap-3 md:grid-cols-4">
         {[
-          { icon: Pencil, title: "1. Datos completos", text: "La familia los diligencia al radicar; aquí completas lo que falte." },
-          { icon: Download, title: "2. Descarga el lote", text: `${ready.length} matrícula(s) listas en un solo archivo.` },
-          { icon: Upload, title: "3. Cárgalo en el SIMAT", text: "Usa el cargue masivo en sistemamatriculas.gov.co." },
-          { icon: ListChecks, title: "4. Marca registrados", text: "Confirma el lote para llevar el control." },
+          { icon: Pencil, title: "1. Corrige errores", text: "El Campus valida cada matrícula con las reglas del SIMAT; lo que tiene errores no entra al archivo." },
+          { icon: Download, title: "2. Descarga el .zip", text: `${ready.length} matrícula(s) listas en el Anexo 5A oficial (CSV dentro de .zip).` },
+          { icon: Upload, title: "3. Cárgalo en el SIMAT", text: "Administración → Cargue de datos → Anexo 5A, año lectivo " + year + "." },
+          { icon: ListChecks, title: "4. Marca registrados", text: "Revisa «Información de archivos» en el SIMAT y confirma el lote aquí." },
         ].map((s) => (
           <li key={s.title} className="card grid gap-1 bg-white">
             <s.icon className="size-5 text-cobalt" aria-hidden />
@@ -102,14 +105,14 @@ export function SimatBoard({
         </p>
         <div className="flex flex-wrap gap-2">
           <a
-            href={`/api/admin/simat-matriculas?anio=${year}&solo=pendientes`}
+            href={`/api/admin/simat-matriculas?anio=${year}&formato=zip`}
             className={`${pillButtonClass({ variant: "yellow", size: "sm" })} no-underline ${ready.length === 0 ? "pointer-events-none opacity-50" : ""}`}
             aria-disabled={ready.length === 0}
           >
-            <Download className="size-4" aria-hidden /> Descargar lote listo ({ready.length})
+            <Download className="size-4" aria-hidden /> Archivo SIMAT .zip ({ready.length})
           </a>
-          <a href={`/api/admin/simat-matriculas?anio=${year}&solo=matriculados`} className="inline-flex items-center gap-1 rounded-pill border border-white/30 px-3 py-1.5 text-xs font-bold text-white no-underline hover:bg-white/10">
-            Todos los matriculados
+          <a href={`/api/admin/simat-matriculas?anio=${year}&formato=xlsx`} className="inline-flex items-center gap-1 rounded-pill border border-white/30 px-3 py-1.5 text-xs font-bold text-white no-underline hover:bg-white/10">
+            <FileSpreadsheet className="size-3.5" aria-hidden /> Revisión en Excel
           </a>
           <a href="https://www.sistemamatriculas.gov.co" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 rounded-pill border border-white/30 px-3 py-1.5 text-xs font-bold text-white no-underline hover:bg-white/10">
             Abrir SIMAT <ExternalLink className="size-3" aria-hidden />
@@ -117,9 +120,9 @@ export function SimatBoard({
         </div>
       </div>
       <p className="-mt-2 text-xs text-muted">
-        La planilla trae los datos en columnas separadas (apellidos, nombres, nacimiento, residencia, caracterización,
-        grado SIMAT). Antes del primer cargue, compara el orden de columnas con la plantilla vigente que descargas del
-        SIMAT; si cambia, avísanos y ajustamos el archivo.
+        El .zip trae el Anexo 5A de colegios privados: 50 columnas en el orden oficial del MEN, códigos DANE de
+        municipios y sin datos de contacto (Directiva 11 de 2008). Solo incluye matrículas formalizadas, pendientes y
+        sin errores. Tras el primer cargue, revisa en el SIMAT el reporte de registros exitosos y con error.
       </p>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -173,11 +176,7 @@ export function SimatBoard({
                       {r.groupName ? ` (${r.groupName})` : ""} · grado SIMAT {r.gradeSimatCode} ·{" "}
                       {r.applicationType === "NEW" ? "Nuevo" : "Antiguo"}
                     </p>
-                    {r.missing.length > 0 && (
-                      <p className="mt-1 flex items-start gap-1 text-xs font-semibold text-orange-solid">
-                        <FileWarning className="mt-0.5 size-3.5 shrink-0" aria-hidden /> Falta: {r.missing.join(", ")}
-                      </p>
-                    )}
+                    {r.status === "ENROLLED" && r.simatStatus === "PENDING" && <IssueList row={r} />}
                     {r.simatNote && <p className="mt-1 text-xs text-ink-2">Nota: {r.simatNote}</p>}
                     {r.simatReportedAt && (
                       <p className="mt-1 text-xs text-green-solid">
@@ -219,6 +218,7 @@ function ManagePanel({ row, onClose }: { row: SimatBoardRow; onClose: () => void
     panelRef.current?.scrollIntoView({ block: "start", behavior: "smooth" });
   }, []);
 
+  const placeStyle = { labelClass: "text-xs font-bold text-muted", inputClass: "input mt-1 min-h-10 text-sm", showOptional: false } as const;
   const sel = (name: string, value: string | null, options: readonly string[], labels: Record<string, string>, label: string) => (
     <label className="grid gap-1 text-xs font-bold text-muted">
       {label}
@@ -257,9 +257,32 @@ function ManagePanel({ row, onClose }: { row: SimatBoardRow; onClose: () => void
           {txt("studentBirthDate", row.studentBirthDate, "Fecha de nacimiento", "date")}
           {sel("studentSex", row.studentSex, STUDENT_SEXES, SEX_LABELS, "Sexo")}
           {txt("birthCountry", row.birthCountry, "País de nacimiento")}
-          {txt("birthDepartment", row.birthDepartment, "Departamento de nacimiento")}
-          {txt("birthMunicipality", row.birthMunicipality, "Municipio de nacimiento")}
-          {txt("residenceMunicipality", row.residenceMunicipality, "Municipio de residencia")}
+          <PlaceSelect
+            idBase={`${row.id}-birth`}
+            departmentName="birthDepartment"
+            municipalityName="birthMunicipality"
+            departmentLabel="Departamento de nacimiento"
+            municipalityLabel="Municipio de nacimiento"
+            defaultDepartment={row.birthDepartment}
+            defaultMunicipality={row.birthMunicipality}
+            {...placeStyle}
+          />
+          <PlaceSelect
+            idBase={`${row.id}-issue`}
+            municipalityName="docIssuePlace"
+            departmentLabel="Expedición del documento (depto.)"
+            municipalityLabel="Municipio de expedición"
+            defaultMunicipality={row.docIssuePlace}
+            {...placeStyle}
+          />
+          <PlaceSelect
+            idBase={`${row.id}-res`}
+            municipalityName="residenceMunicipality"
+            departmentLabel="Departamento de residencia"
+            municipalityLabel="Municipio de residencia"
+            defaultMunicipality={row.residenceMunicipality}
+            {...placeStyle}
+          />
           {sel("residenceZone", row.residenceZone, RESIDENCE_ZONES, ZONE_LABELS, "Zona")}
           <label className="grid gap-1 text-xs font-bold text-muted">
             Estrato
@@ -276,7 +299,26 @@ function ManagePanel({ row, onClose }: { row: SimatBoardRow; onClose: () => void
           {sel("ethnicGroup", row.ethnicGroup, ETHNIC_GROUPS, ETHNIC_LABELS, "Grupo étnico")}
           {sel("disabilityType", row.disabilityType, DISABILITY_TYPES, DISABILITY_LABELS, "Discapacidad")}
           {sel("conflictVictim", row.conflictVictim, VICTIM_OPTIONS, VICTIM_LABELS, "Víctima del conflicto")}
+          {sel("conflictVictimType", row.conflictVictimType, VICTIM_TYPES.map(([c]) => c), Object.fromEntries(VICTIM_TYPES), "Tipo de víctima (si aplica)")}
+          {sel("indigenousPeopleCode", row.indigenousPeopleCode, INDIGENOUS_PEOPLES.map(([c]) => c), Object.fromEntries(INDIGENOUS_PEOPLES), "Pueblo indígena (si aplica)")}
+          <PlaceSelect
+            idBase={`${row.id}-disp`}
+            municipalityName="displacementPlace"
+            departmentLabel="Depto. expulsor (desplazados)"
+            municipalityLabel="Municipio expulsor"
+            defaultMunicipality={row.displacementPlace}
+            {...placeStyle}
+          />
+          {sel("simatRepeating", row.simatRepeating, ["S", "N"], { S: "Sí, repite el grado", N: "No repite" }, "Repitente (vacío = automático)")}
+          {sel(
+            "simatPrevYearStatus",
+            row.simatPrevYearStatus,
+            ["1", "2", "0"],
+            { "1": "Aprobó", "2": "Reprobó", "0": "No estudió" },
+            "Año anterior (vacío = automático)",
+          )}
         </div>
+        <IssueList row={row} expanded />
         <div>
           <button type="submit" disabled={savingData} className={pillButtonClass({ variant: "navy", size: "sm" })}>
             {savingData ? "Guardando…" : "Guardar datos"}
@@ -303,5 +345,39 @@ function ManagePanel({ row, onClose }: { row: SimatBoardRow; onClose: () => void
         </button>
       </form>
     </section>
+  );
+}
+
+/** Errores (bloquean el archivo) y advertencias (revisar) del Anexo 5A. */
+function IssueList({ row, expanded = false }: { row: SimatBoardRow; expanded?: boolean }) {
+  const limit = expanded ? Infinity : 3;
+  const errors = row.simatErrors.slice(0, limit);
+  const warnings = row.simatWarnings.slice(0, expanded ? Infinity : Math.max(0, limit - errors.length));
+  const hidden = row.simatErrors.length + row.simatWarnings.length - errors.length - warnings.length;
+  if (errors.length === 0 && warnings.length === 0) {
+    return expanded ? <p className="text-xs font-semibold text-green-solid">Sin errores para el SIMAT.</p> : null;
+  }
+  return (
+    <ul className="mt-1 grid gap-0.5 text-xs">
+      {errors.map((e, i) => (
+        <li key={`e${i}`} className="flex items-start gap-1 font-semibold text-red-solid">
+          <FileWarning className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+          <span>
+            <span className="sr-only">Error: </span>
+            {e.field}: {e.message}
+          </span>
+        </li>
+      ))}
+      {warnings.map((w, i) => (
+        <li key={`w${i}`} className="flex items-start gap-1 text-orange-solid">
+          <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+          <span>
+            <span className="sr-only">Advertencia: </span>
+            {w.field}: {w.message}
+          </span>
+        </li>
+      ))}
+      {hidden > 0 && <li className="text-muted">y {hidden} más (abre «Gestionar»).</li>}
+    </ul>
   );
 }

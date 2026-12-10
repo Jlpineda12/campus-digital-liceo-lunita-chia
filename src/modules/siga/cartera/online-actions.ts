@@ -1,9 +1,8 @@
 "use server";
 
 import { and, eq } from "drizzle-orm";
-import { z } from "zod";
 import { db } from "@/db";
-import { admissionApplications, paymentReports } from "@/db/schema";
+import { admissionApplications } from "@/db/schema";
 import { checkThrottle } from "@/modules/core/audit/service";
 import { requireSession } from "@/modules/core/auth/guards";
 import { can } from "@/modules/core/auth/permissions";
@@ -11,13 +10,13 @@ import { formText } from "@/modules/core/auth/schemas";
 import { getRequestMeta } from "@/modules/core/auth/session";
 import { PAYMENT_POLICY } from "@/modules/core/security/throttle";
 import { normalizeDocumentNumber } from "@/modules/core/users/schemas";
-import { computePendingAmount } from "./calculator";
 import { getChargeForFinancialGuardian } from "./family-access";
 import {
   guardPublicLookup,
   PUBLIC_LOOKUP_BLOCKED_MESSAGE,
   recordFailedPublicLookup,
 } from "@/modules/matriculas/public-guard";
+import { chargesBusyMessage, readChargeIds, resolvePayableCharges } from "./multi-month";
 import { createOnlineCheckout, hasPendingOnlinePayment } from "./online-payments";
 
 export interface CheckoutState {
@@ -26,14 +25,18 @@ export interface CheckoutState {
   message?: string;
 }
 
-/** PSE de una cuota de cartera (acudiente responsable financiero). */
+/**
+ * PSE de una o varias cuotas de cartera (acudiente responsable financiero).
+ * La familia puede pagar varios meses seguidos de una vez; el total lo calcula
+ * el servidor con el saldo de cada cuota.
+ */
 export async function startChargeCheckoutAction(_prev: CheckoutState, formData: FormData): Promise<CheckoutState> {
   const actor = await requireSession();
   if (!can(actor.role, "billing.view.family")) {
     return { status: "error", message: "Solo el acudiente responsable financiero puede pagar en línea." };
   }
-  const chargeId = formText(formData, "chargeId") ?? "";
-  if (!z.uuid().safeParse(chargeId).success) return { status: "error", message: "Cuota inválida." };
+  const chargeIds = readChargeIds(formData);
+  if (!chargeIds) return { status: "error", message: "Cuota inválida." };
 
   const { ip } = await getRequestMeta();
   const throttle = await checkThrottle({
@@ -45,31 +48,20 @@ export async function startChargeCheckoutAction(_prev: CheckoutState, formData: 
   });
   if (throttle.blocked) return { status: "error", message: "Demasiados intentos de pago. Intenta más tarde." };
 
-  const owned = await getChargeForFinancialGuardian(actor.id, chargeId);
+  // La primera cuota prueba que la matrícula es de esta familia; las demás deben ser de la misma.
+  const owned = await getChargeForFinancialGuardian(actor.id, chargeIds[0]!);
   if (!owned) return { status: "error", message: "No encontramos esa cuota en tu estado de cuenta." };
-  const pending = computePendingAmount(owned.charge);
-  if (pending <= 0) return { status: "error", message: "Esta cuota ya está saldada." };
+  const payable = await resolvePayableCharges(owned.charge.enrollmentId, chargeIds);
+  if (!payable.ok) return { status: "error", message: payable.message };
 
   // Evita el doble pago: un reporte de transferencia por verificar o un PSE en curso.
-  const [manual] = await db
-    .select({ id: paymentReports.id })
-    .from(paymentReports)
-    .where(and(eq(paymentReports.chargeId, chargeId), eq(paymentReports.status, "PENDING")))
-    .limit(1);
-  if (manual) {
-    return {
-      status: "error",
-      message: "Ya reportaste un pago de esta cuota y Secretaría lo está verificando. Espera la verificación antes de pagar de nuevo.",
-    };
-  }
-  if (await hasPendingOnlinePayment({ kind: "charge", chargeId })) {
-    return { status: "error", message: "Tienes un pago por PSE en proceso para esta cuota. Espera la confirmación del banco." };
-  }
+  const busy = await chargesBusyMessage(chargeIds);
+  if (busy) return { status: "error", message: busy };
 
   const res = await createOnlineCheckout({
-    target: { kind: "charge", chargeId },
+    target: { kind: "charge", items: payable.charges.map((c) => ({ chargeId: c.id, amountCop: c.pendingCop })) },
     throttleKey: { entityType: "online_payment_user", entityId: actor.id },
-    amountCop: pending,
+    amountCop: payable.totalCop,
     createdBy: actor.id,
     customerEmail: actor.email ?? undefined,
     customerName: `${actor.firstName} ${actor.lastName}`.trim(),

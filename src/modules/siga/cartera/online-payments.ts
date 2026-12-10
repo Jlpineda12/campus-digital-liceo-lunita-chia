@@ -1,11 +1,12 @@
 import "server-only";
 import { randomBytes } from "node:crypto";
-import { and, eq, gte, isNotNull, sql } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNotNull, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { admissionApplications, onlinePayments, paymentReports } from "@/db/schema";
+import { admissionApplications, onlinePaymentItems, onlinePayments, paymentReports } from "@/db/schema";
 import { recordAudit } from "@/modules/core/audit/service";
 import { recordVerifiedEnrollmentPayment } from "@/modules/matriculas/billing-link";
 import { applyChargePayment } from "./ledger";
+import { hasPendingOnlinePaymentForCharges } from "./multi-month";
 import { onlineReference } from "./payment-methods";
 import { appBaseUrl, getWompiConfig } from "./payment-settings";
 import {
@@ -22,6 +23,11 @@ export type CheckoutTarget =
   | { kind: "charge"; chargeId: string }
   | { kind: "admission"; applicationId: string };
 
+/** Lo que se cobra al iniciar un pago: una o varias cuotas (varios meses) o la matrícula. */
+export type CheckoutCreateTarget =
+  | { kind: "charge"; items: Array<{ chargeId: string; amountCop: number }> }
+  | { kind: "admission"; applicationId: string };
+
 /** Canales que la familia reporta a mano (no los confirma la pasarela). */
 const MANUAL_CHANNELS = new Set(["BRE_B", "NEQUI", "DAVIPLATA", "BANK_TRANSFER", "CASH"]);
 
@@ -31,15 +37,14 @@ const MANUAL_CHANNELS = new Set(["BRE_B", "NEQUI", "DAVIPLATA", "BANK_TRANSFER",
  * bloquea a la familia que prefiere pagar por Bre-B o Nequi.
  */
 export async function hasPendingOnlinePayment(target: CheckoutTarget): Promise<boolean> {
+  if (target.kind === "charge") return hasPendingOnlinePaymentForCharges([target.chargeId]);
   const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
   const [row] = await db
     .select({ id: onlinePayments.id })
     .from(onlinePayments)
     .where(
       and(
-        target.kind === "charge"
-          ? eq(onlinePayments.chargeId, target.chargeId)
-          : eq(onlinePayments.applicationId, target.applicationId),
+        eq(onlinePayments.applicationId, target.applicationId),
         eq(onlinePayments.status, "PENDING"),
         isNotNull(onlinePayments.providerTxId),
         gte(onlinePayments.createdAt, since),
@@ -68,7 +73,7 @@ export async function pendingReportedCop(chargeId: string): Promise<number> {
  * auditoría se guarda con esa entidad para que `checkThrottle` lo cuente.
  */
 export async function createOnlineCheckout(input: {
-  target: CheckoutTarget;
+  target: CheckoutCreateTarget;
   throttleKey: { entityType: string; entityId: string };
   amountCop: number;
   createdBy: string | null;
@@ -81,6 +86,15 @@ export async function createOnlineCheckout(input: {
   if (!cfg || !base) return { ok: false, message: "El pago en línea (PSE) aún no está habilitado por Tesorería." };
   if (!Number.isInteger(input.amountCop) || input.amountCop < 1500 || input.amountCop > 50_000_000) {
     return { ok: false, message: "Monto fuera del rango permitido para pago en línea." };
+  }
+  const items = input.target.kind === "charge" ? input.target.items : [];
+  if (
+    input.target.kind === "charge" &&
+    (items.length === 0 ||
+      items.some((i) => !Number.isInteger(i.amountCop) || i.amountCop <= 0) ||
+      items.reduce((sum, i) => sum + i.amountCop, 0) !== input.amountCop)
+  ) {
+    return { ok: false, message: "El total no coincide con las cuotas elegidas." };
   }
 
   const year = new Date().getFullYear();
@@ -101,19 +115,30 @@ export async function createOnlineCheckout(input: {
       .insert(onlinePayments)
       .values({
         reference,
-        chargeId: input.target.kind === "charge" ? input.target.chargeId : null,
+        chargeId: items[0]?.chargeId ?? null,
         applicationId: input.target.kind === "admission" ? input.target.applicationId : null,
         amountCop: input.amountCop,
         createdBy: input.createdBy,
       })
       .returning({ id: onlinePayments.id });
+    if (items.length > 0) {
+      await tx.insert(onlinePaymentItems).values(
+        items.map((i, position) => ({ onlinePaymentId: row!.id, chargeId: i.chargeId, amountCop: i.amountCop, position })),
+      );
+    }
     await recordAudit(
       {
         actorUserId: input.createdBy,
         action: "ONLINE_PAYMENT_STARTED",
         entityType: input.throttleKey.entityType,
         entityId: input.throttleKey.entityId,
-        after: { onlinePaymentId: row!.id, reference, amountCop: input.amountCop, target: input.target.kind },
+        after: {
+          onlinePaymentId: row!.id,
+          reference,
+          amountCop: input.amountCop,
+          target: input.target.kind,
+          ...(items.length > 1 ? { months: items.length } : {}),
+        },
         ipAddress: input.ip,
       },
       tx,
@@ -260,30 +285,54 @@ export async function applyWompiTransaction(
     let doublePayWarning: string | null = null;
 
     if (!anomaly && op.chargeId) {
-      const res = await applyChargePayment(tx, {
-        chargeId: op.chargeId,
-        amountCop: op.amountCop,
-        channel,
-        referenceCode: `${op.reference} · ${t.id}`,
-        recordedBy: null,
-        paidAt: now,
-        notes: `Pago en línea confirmado por la pasarela (${t.payment_method_type ?? "PSE"}).`,
-      });
-      if (res.kind === "applied" || res.kind === "duplicate") {
-        receipt = res.receipt;
-        billingPaymentId = res.paymentId;
-        const [manual] = await tx
-          .select({ channel: paymentReports.channel, referenceCode: paymentReports.referenceCode })
-          .from(paymentReports)
-          .where(and(eq(paymentReports.chargeId, op.chargeId), eq(paymentReports.status, "PENDING")))
-          .limit(1);
-        if (manual) {
-          doublePayWarning = `La familia también reportó un pago por ${manual.channel} (ref. ${manual.referenceCode}) para esta cuota. Revisar posible doble pago antes de verificarlo.`;
+      // Un pago puede cubrir varios meses: se abona cada uno con lo que le toca.
+      const items = await tx
+        .select({ chargeId: onlinePaymentItems.chargeId, amountCop: onlinePaymentItems.amountCop })
+        .from(onlinePaymentItems)
+        .where(eq(onlinePaymentItems.onlinePaymentId, op.id))
+        .orderBy(asc(onlinePaymentItems.position));
+      const plan = items.length > 0 ? items : [{ chargeId: op.chargeId, amountCop: op.amountCop }];
+      const receipts: string[] = [];
+      let notAppliedCop = 0;
+      for (const item of plan) {
+        const res = await applyChargePayment(tx, {
+          chargeId: item.chargeId,
+          amountCop: item.amountCop,
+          channel,
+          referenceCode: `${op.reference} · ${t.id}`,
+          recordedBy: null,
+          paidAt: now,
+          notes: `Pago en línea confirmado por la pasarela (${t.payment_method_type ?? "PSE"})${plan.length > 1 ? ` · ${plan.length} meses` : ""}.`,
+          // Si un mes ya se pagó por otro medio, se abona lo que falta y el resto queda para revisar.
+          capToPending: true,
+        });
+        if (res.kind === "applied" || res.kind === "duplicate") {
+          receipts.push(res.receipt);
+          if (!billingPaymentId) billingPaymentId = res.paymentId;
+          if (res.kind === "applied") notAppliedCop += item.amountCop - res.appliedCop;
+        } else {
+          notAppliedCop += item.amountCop;
         }
-      } else if (res.kind === "exceeds") {
-        anomaly = `La cuota ya tenía saldo menor (${res.pendingCop}). Revisar posible doble pago y devolución.`;
-      } else {
-        anomaly = "El cobro ya no existe.";
+      }
+      receipt = receipts.length > 0 ? receipts.join(", ") : null;
+      if (notAppliedCop > 0) {
+        anomaly = `Se recibieron ${notAppliedCop.toLocaleString("es-CO")} pesos más de lo que se debía (una cuota ya tenía saldo menor o no existe). Revisar posible doble pago y devolución.`;
+      }
+      const [manual] = await tx
+        .select({ channel: paymentReports.channel, referenceCode: paymentReports.referenceCode })
+        .from(paymentReports)
+        .where(
+          and(
+            inArray(
+              paymentReports.chargeId,
+              plan.map((i) => i.chargeId),
+            ),
+            eq(paymentReports.status, "PENDING"),
+          ),
+        )
+        .limit(1);
+      if (manual) {
+        doublePayWarning = `La familia también reportó un pago por ${manual.channel} (ref. ${manual.referenceCode}) para una de estas cuotas. Revisar posible doble pago antes de verificarlo.`;
       }
     } else if (!anomaly && op.applicationId) {
       const [app] = await tx
@@ -344,7 +393,8 @@ export async function applyWompiTransaction(
         providerTxId: t.id,
         paymentMethod: t.payment_method_type ?? null,
         anomaly,
-        appliedAt: anomaly ? null : now,
+        // Con varios meses puede haberse abonado una parte aunque haya algo por revisar.
+        appliedAt: anomaly && !receipt ? null : now,
         billingPaymentId,
         updatedAt: now,
       })

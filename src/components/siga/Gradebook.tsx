@@ -18,6 +18,7 @@ import {
 } from "@/modules/siga/siee-grades/calculator";
 import { saveGradesAction } from "@/modules/siga/siee-grades/actions";
 import type { SieeScale } from "@/modules/siga/siee-grades/scale";
+import { stableDateTimeFormat } from "@/components/ui/stable-date-format";
 
 export interface GradebookProps {
   courseAssignmentId: string;
@@ -52,7 +53,7 @@ function omit<T>(record: Record<string, T>, k: string): Record<string, T> {
   delete next[k];
   return next;
 }
-const timeFormat = new Intl.DateTimeFormat("es-CO", { hour: "numeric", minute: "2-digit" });
+const timeFormat = stableDateTimeFormat("es-CO", { hour: "numeric", minute: "2-digit" });
 
 /**
  * Planilla SIEE tipo hoja de cálculo (docs/secciones/04 §2):

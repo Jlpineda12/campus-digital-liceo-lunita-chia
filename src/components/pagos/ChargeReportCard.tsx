@@ -12,6 +12,8 @@ const dateTimeFmt = new Intl.DateTimeFormat("es-CO", {
   month: "short",
   hour: "numeric",
   minute: "2-digit",
+  // 24 h: el servidor y el navegador escriben distinto el espacio de «p. m.» y React lo marca como error.
+  hourCycle: "h23",
   timeZone: "America/Bogota",
 });
 
@@ -38,7 +40,26 @@ export function ChargeReportCard({ row }: { row: ChargeReportRow }) {
         <p className="text-xs font-extrabold tracking-wide text-cobalt uppercase">{row.concept}</p>
         <p className="font-extrabold text-navy">{row.studentName}</p>
         <p className="text-xs text-muted">Grupo {row.groupName} · reportó {row.reporterName}</p>
-        <p className="text-xs text-muted">Saldo de la cuota: <strong className="text-navy tabular">{formatCop(row.chargePendingCop)}</strong></p>
+        <p className="text-xs text-muted">
+          {row.months.length > 1 ? `Saldo de los ${row.months.length} meses` : "Saldo de la cuota"}:{" "}
+          <strong className="text-navy tabular">{formatCop(row.chargePendingCop)}</strong>
+        </p>
+        {row.months.length > 1 && (
+          <div className="mt-1 grid gap-1 rounded-control border border-cobalt/20 bg-cloud/60 p-2 text-xs">
+            <p className="font-bold text-navy">Pago de {row.months.length} meses con un solo comprobante</p>
+            <ul className="grid gap-0.5">
+              {row.months.map((m) => (
+                <li key={m.concept} className="flex justify-between gap-3 text-ink-2">
+                  <span>{m.concept}</span>
+                  <span className="font-semibold text-navy tabular">{formatCop(m.amountCop)}</span>
+                </li>
+              ))}
+            </ul>
+            <p className="text-muted">
+              Lo que ingrese se abona mes a mes en este orden; si no alcanza, los últimos meses quedan pendientes.
+            </p>
+          </div>
+        )}
       </div>
 
       <dl className="grid gap-1.5 rounded-control bg-bg-2/70 p-3 text-xs">

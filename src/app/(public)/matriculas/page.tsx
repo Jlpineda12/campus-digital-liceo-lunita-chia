@@ -54,6 +54,8 @@ export default async function MatriculasPage({ searchParams }: { searchParams: S
       {/* Contenido principal amplio flotando sobre el hero */}
       <main id="contenido" className="mx-auto w-full max-w-6xl px-5 pt-6 pb-16 sm:px-8">
         <PublicAdmissionsPortal
+          // Los atajos (?seccion=…) vuelven a montar el portal en la tarea elegida.
+          key={seccion ?? "inicio"}
           grades={grades}
           lookedUpApp={lookedUpApp}
           prefillRadicado={radicado}

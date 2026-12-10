@@ -3,7 +3,7 @@ import { and, desc, eq, lte, notInArray } from "drizzle-orm";
 import { cookies, headers } from "next/headers";
 import { cache } from "react";
 import { db } from "@/db";
-import { sessions, users } from "@/db/schema";
+import { sessions, trustedDevices, users } from "@/db/schema";
 import { recordAudit, type DbExecutor } from "@/modules/core/audit/service";
 import { CHILD_COOKIE, SESSION_COOKIE, SESSION_TTL_MS } from "./cookies";
 import { hasCampusAccess, type Role } from "./roles";
@@ -49,9 +49,11 @@ export async function purgeExpiredSessions(executor: DbExecutor = db): Promise<v
 }
 
 /** Crea la sesión en base de datos y entrega el token en una cookie HTTP-only. */
-export async function createSession(userId: string): Promise<void> {
+export async function createSession(userId: string, options: { elevated?: boolean } = {}): Promise<void> {
   const token = generateToken();
   const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
+  // Recién pasó el segundo paso: queda «confirmado» 10 minutos para acciones delicadas.
+  const elevatedUntil = options.elevated ? new Date(Date.now() + 10 * 60 * 1000) : null;
   const meta = await getRequestMeta();
 
   await db.transaction(async (tx) => {
@@ -62,6 +64,7 @@ export async function createSession(userId: string): Promise<void> {
       expiresAt,
       ipAddress: meta.ip,
       userAgent: meta.userAgent,
+      elevatedUntil,
     });
     // Conserva solo las MAX_ACTIVE_SESSIONS más recientes del usuario.
     const keep = await tx
@@ -101,6 +104,8 @@ export async function revokeAllUserSessions(
   executor: DbExecutor = db,
 ): Promise<void> {
   await executor.delete(sessions).where(eq(sessions.userId, userId));
+  // Los «equipos de confianza» tampoco sobreviven a un cambio de contraseña o desactivación.
+  await executor.delete(trustedDevices).where(eq(trustedDevices.userId, userId));
   await recordAudit(
     {
       actorUserId: options.actorUserId,

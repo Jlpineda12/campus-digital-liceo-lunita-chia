@@ -82,7 +82,7 @@ export function ResourceItemRow({
               href={viewHref}
               target={isPdf ? "_blank" : undefined}
               rel={isPdf ? "noopener noreferrer" : undefined}
-              className="block truncate text-sm font-bold text-navy no-underline hover:text-sky-solid"
+              className="line-clamp-2 text-sm font-bold text-navy no-underline hover:text-sky-solid"
             >
               {resource.title}
             </a>
@@ -149,7 +149,7 @@ export function ResourceItemRow({
         <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 hover:bg-cloud/60">
           <span className="flex min-w-0 items-center gap-2.5 text-sm font-semibold text-navy">
             <Icon className="size-4 shrink-0 text-cobalt" aria-hidden />
-            <span className="truncate">{resource.title}</span>
+            <span className="line-clamp-2">{resource.title}</span>
           </span>
           {isViewed && (
             <span className="inline-flex shrink-0 items-center gap-1 text-xs font-bold text-green-solid">
@@ -187,7 +187,7 @@ export function ResourceItemRow({
         className="flex min-w-0 items-center gap-2.5 text-sm font-semibold text-navy no-underline hover:text-sky-solid"
       >
         <Icon className="size-4 shrink-0 text-sky-solid" aria-hidden />
-        <span className="truncate">{resource.title}</span>
+        <span className="line-clamp-2">{resource.title}</span>
         <ExternalLink className="size-3.5 shrink-0 text-muted" aria-hidden />
       </a>
 

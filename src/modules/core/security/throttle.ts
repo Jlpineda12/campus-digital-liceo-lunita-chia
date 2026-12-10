@@ -70,6 +70,13 @@ export const PUBLIC_CODE_POLICY: ThrottlePolicy = {
   perAccount: { windowMs: 60 * MINUTE, max: 6 },
 };
 
+/** Envíos del código de verificación al correo del personal (evita inundar el buzón). */
+export const EMAIL_2FA_POLICY: ThrottlePolicy = {
+  perIp: { windowMs: 15 * MINUTE, max: 20 },
+  perAccountAndIp: { windowMs: 15 * MINUTE, max: 6 },
+  perAccount: { windowMs: 60 * MINUTE, max: 12 },
+};
+
 /** Códigos del autenticador (TOTP) fallidos: 10⁶ combinaciones, pocos intentos. */
 export const MFA_POLICY: ThrottlePolicy = {
   perIp: { windowMs: 15 * MINUTE, max: 20 },

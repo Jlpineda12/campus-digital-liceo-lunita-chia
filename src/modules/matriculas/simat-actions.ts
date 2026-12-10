@@ -12,8 +12,8 @@ import { can } from "@/modules/core/auth/permissions";
 import { formText } from "@/modules/core/auth/schemas";
 import { getRequestMeta } from "@/modules/core/auth/session";
 import { sanitizeAulaText } from "@/modules/aula/sanitize";
-import { simatMissingFields } from "./simat";
-import { readSimatFields, SIMAT_FIELD_KEYS } from "./simat-schema";
+import { readSimatExtraFields, readSimatFields, SIMAT_EXTRA_KEYS, SIMAT_FIELD_KEYS } from "./simat-schema";
+import { getSimatBoard, isSimatReady } from "./simat-queries";
 
 export interface SimatActionState {
   status: "idle" | "success" | "error";
@@ -41,8 +41,10 @@ export async function updateSimatStatusAction(_prev: SimatActionState, formData:
     if (app.status !== "ENROLLED") {
       return { status: "error", message: "Primero formaliza la matrícula; luego regístrala en el SIMAT." };
     }
-    const missing = simatMissingFields(app);
-    if (missing.length > 0) return { status: "error", message: `Faltan datos para el SIMAT: ${missing.join(", ")}.` };
+    const row = (await getSimatBoard(app.targetYear)).find((r) => r.id === app.id);
+    if (row && row.simatErrors.length > 0) {
+      return { status: "error", message: `Corrige primero para el SIMAT: ${row.simatErrors.map((e) => e.message).join(" ")}` };
+    }
   }
   if (simatStatus === "OBSERVED" && note.length < 5) {
     return { status: "error", message: "Describe la novedad (ej. sigue matriculado en otro colegio)." };
@@ -90,6 +92,8 @@ export async function updateSimatDataAction(_prev: SimatActionState, formData: F
 
   const parsed = readSimatFields(formData);
   if (!parsed.success) return { status: "error", message: parsed.error.issues[0]?.message ?? "Revisa los datos." };
+  const extra = readSimatExtraFields(formData);
+  if (!extra.success) return { status: "error", message: extra.error.issues[0]?.message ?? "Revisa los datos." };
 
   const birthDate = formText(formData, "studentBirthDate") ?? "";
   const eps = sanitizeAulaText(formText(formData, "studentEps") ?? "").slice(0, 80);
@@ -100,11 +104,12 @@ export async function updateSimatDataAction(_prev: SimatActionState, formData: F
 
   const next = {
     ...parsed.data,
+    ...extra.data,
     studentBirthDate: /^\d{4}-\d{2}-\d{2}$/.test(birthDate) ? birthDate : app.studentBirthDate,
     studentEps: eps || app.studentEps,
     studentBloodType: blood || app.studentBloodType,
   };
-  const changed = [...SIMAT_FIELD_KEYS, "studentBirthDate", "studentEps", "studentBloodType"].filter(
+  const changed = [...SIMAT_FIELD_KEYS, ...SIMAT_EXTRA_KEYS, "studentBirthDate", "studentEps", "studentBloodType"].filter(
     (k) => (app as Record<string, unknown>)[k] !== (next as Record<string, unknown>)[k],
   );
   if (changed.length === 0) return { status: "success", message: "Sin cambios." };
@@ -152,7 +157,10 @@ export async function markSimatBatchReportedAction(
         eq(admissionApplications.simatStatus, "PENDING"),
       ),
     );
-  const ready = apps.filter((a) => simatMissingFields(a).length === 0);
+  const years = [...new Set(apps.map((a) => a.targetYear))];
+  const boards = (await Promise.all(years.map((y) => getSimatBoard(y)))).flat();
+  const readyIds = new Set(boards.filter(isSimatReady).map((r) => r.id));
+  const ready = apps.filter((a) => readyIds.has(a.id));
   if (ready.length === 0) return { status: "error", message: "Ninguno de los seleccionados está listo para marcar." };
 
   const { ip } = await getRequestMeta();
@@ -178,6 +186,6 @@ export async function markSimatBatchReportedAction(
   const skipped = parsed.data.length - ready.length;
   return {
     status: "success",
-    message: `${ready.length} estudiante${ready.length === 1 ? "" : "s"} marcado${ready.length === 1 ? "" : "s"} como registrado${ready.length === 1 ? "" : "s"} en el SIMAT.${skipped > 0 ? ` ${skipped} se omitieron (faltan datos o no están matriculados).` : ""}`,
+    message: `${ready.length} estudiante${ready.length === 1 ? "" : "s"} marcado${ready.length === 1 ? "" : "s"} como registrado${ready.length === 1 ? "" : "s"} en el SIMAT.${skipped > 0 ? ` ${skipped} se omitieron (tienen errores para el SIMAT o no están matriculados).` : ""}`,
   };
 }

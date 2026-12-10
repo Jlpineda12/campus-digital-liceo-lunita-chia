@@ -29,6 +29,7 @@ import {
   verifyPublicPayCodeAction,
   type PublicAccessState,
 } from "@/modules/pagos/public-actions";
+import { payableRun } from "@/modules/siga/cartera/multi-month-rules";
 import type { FamilyPaymentOptions } from "@/modules/siga/cartera/payment-methods";
 import { FamilyPayPanel, PseMark } from "./FamilyPayPanel";
 
@@ -233,6 +234,22 @@ export function PublicPayPortal({ options, today }: { options: FamilyPaymentOpti
   const statement = access.status === "verified" ? access.statement : undefined;
   const charges: PublicChargeView[] = statement?.years.flatMap((y) => y.charges) ?? [];
   const selectedCharge = charges.find((c) => c.id === selected) ?? null;
+  // Meses que se pueden sumar al pago: los siguientes del MISMO año, hasta uno con un pago en camino.
+  const selectedMonths = (() => {
+    if (!selectedCharge || !statement) return [];
+    const year = statement.years.find((y) => y.charges.some((c) => c.id === selectedCharge.id));
+    if (!year) return [];
+    return payableRun(
+      year.charges.map((c) => ({
+        id: c.id,
+        concept: c.concept,
+        pendingCop: c.pendingCop,
+        dueDate: formatDue(c.dueDate),
+        busy: c.reports.some((r) => r.status === "PENDING"),
+      })),
+      selectedCharge.id,
+    );
+  })();
 
   const requestCode = (formData: FormData) => {
     setLastDocs(formData);
@@ -530,6 +547,7 @@ export function PublicPayPortal({ options, today }: { options: FamilyPaymentOpti
                 reports={selectedCharge.reports}
                 today={today}
                 onClose={() => setSelected(null)}
+                months={selectedMonths}
                 checkoutAction={startPublicChargeCheckoutAction}
                 reportAction={reportPublicChargePaymentAction}
                 onReported={refresh}

@@ -1,12 +1,14 @@
 import type { Role } from "./roles";
 
 /**
- * Política del autenticador (TOTP). Archivo puro.
+ * Política del segundo paso al ingresar. Archivo puro.
  *
  * - ADMIN (Secretaría / Tesorería) maneja cartera, cuentas de recaudo y
- *   usuarios: el autenticador es OBLIGATORIO.
- * - Docentes y Coordinación pueden activarlo de forma opcional.
+ *   usuarios: el segundo paso es OBLIGATORIO, pero sin instalar nada (huella /
+ *   Face ID / PIN del equipo o código al correo; ver `second-factor.ts`).
+ * - Docentes y Coordinación pueden activarlo registrando una llave de acceso.
  * - Estudiantes no (son menores y la familia comparte su cuenta).
+ * - La app autenticadora (TOTP) queda como opción avanzada para el personal.
  *
  * La obligación se aplica siempre en producción; en desarrollo solo con
  * `MFA_ENFORCEMENT=on` para no frenar las demos locales.

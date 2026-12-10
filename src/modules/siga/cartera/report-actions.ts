@@ -1,10 +1,10 @@
 "use server";
 
-import { and, eq, ne } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import { refresh } from "next/cache";
 import { z } from "zod";
 import { db } from "@/db";
-import { billingPayments, paymentReports } from "@/db/schema";
+import { billingCharges, paymentReports } from "@/db/schema";
 import { todayInBogota } from "@/modules/core/academic-structure/queries";
 import { checkThrottle, recordAudit } from "@/modules/core/audit/service";
 import { requireSession } from "@/modules/core/auth/guards";
@@ -17,8 +17,10 @@ import { sanitizeAulaText } from "@/modules/aula/sanitize";
 import { computePendingAmount } from "./calculator";
 import { getChargeForFinancialGuardian } from "./family-access";
 import { applyChargePayment } from "./ledger";
-import { hasPendingOnlinePayment, pendingReportedCop } from "./online-payments";
+import { allocateInOrder } from "./multi-month-rules";
+import { readChargeIds } from "./multi-month";
 import { normalizeReportReference, REPORTABLE_CHANNELS } from "./payment-methods";
+import { insertChargeReports, planChargeReport, reportSuccessMessage } from "./report-core";
 
 export interface ReportActionState {
   status: "idle" | "success" | "error";
@@ -26,9 +28,8 @@ export interface ReportActionState {
 }
 
 const reportSchema = z.object({
-  chargeId: z.uuid({ error: "Cuota inválida." }),
   channel: z.enum(REPORTABLE_CHANNELS, { error: "Selecciona cómo pagaste." }),
-  amountCop: z.coerce.number().int().min(1000, "El monto mínimo es $1.000."),
+  amountCop: z.coerce.number().int().min(1000, "El monto mínimo es $1.000.").max(50_000_000, "Monto inválido."),
   referenceCode: z.string().min(4, "Escribe el número de comprobante o referencia que te dio el banco."),
   paidOn: z.iso.date({ error: "Indica la fecha del pago." }),
 });
@@ -38,9 +39,9 @@ function daysBetween(a: string, b: string): number {
 }
 
 /**
- * La familia reporta un pago hecho por llave Bre-B, Nequi o transferencia.
- * El abono NO se hace aquí: queda "por verificar" hasta que Secretaría lo
- * coteje con el extracto bancario.
+ * La familia reporta un pago hecho por llave Bre-B, Nequi o transferencia, de
+ * una cuota o de varios meses seguidos con un solo comprobante. El abono NO se
+ * hace aquí: queda "por verificar" hasta que Secretaría lo coteje con el banco.
  */
 export async function reportChargePaymentAction(
   _prev: ReportActionState,
@@ -51,8 +52,9 @@ export async function reportChargePaymentAction(
     return { status: "error", message: "Solo el acudiente responsable financiero puede reportar pagos." };
   }
 
+  const chargeIds = readChargeIds(formData);
+  if (!chargeIds) return { status: "error", message: "Cuota inválida." };
   const parsed = reportSchema.safeParse({
-    chargeId: formText(formData, "chargeId"),
     channel: formText(formData, "channel"),
     amountCop: (formText(formData, "amountCop") ?? "").replace(/[^0-9]/g, ""),
     referenceCode: normalizeReportReference(formText(formData, "referenceCode") ?? ""),
@@ -75,51 +77,21 @@ export async function reportChargePaymentAction(
     return { status: "error", message: "Has enviado muchos reportes seguidos. Intenta de nuevo más tarde." };
   }
 
-  const owned = await getChargeForFinancialGuardian(actor.id, input.chargeId);
+  // La primera cuota prueba que la matrícula es de esta familia; las demás deben ser de la misma.
+  const owned = await getChargeForFinancialGuardian(actor.id, chargeIds[0]!);
   if (!owned) return { status: "error", message: "No encontramos esa cuota en tu estado de cuenta." };
 
-  const today = todayInBogota();
-  const age = daysBetween(today, input.paidOn);
+  const age = daysBetween(todayInBogota(), input.paidOn);
   if (age < 0) return { status: "error", message: "La fecha del pago no puede ser futura." };
   if (age > 90) return { status: "error", message: "Para pagos de hace más de 90 días, acércate a Secretaría." };
 
-  const pending = computePendingAmount(owned.charge);
-  if (pending <= 0) return { status: "error", message: "Esta cuota ya está saldada." };
-  if (input.amountCop > pending) {
-    return { status: "error", message: `El monto supera el saldo de la cuota ($${pending.toLocaleString("es-CO")}).` };
-  }
-  const alreadyReported = await pendingReportedCop(owned.charge.id);
-  if (alreadyReported > 0 && input.amountCop > pending - alreadyReported) {
-    const room = Math.max(0, pending - alreadyReported);
-    return {
-      status: "error",
-      message:
-        room > 0
-          ? `Ya hay $${alreadyReported.toLocaleString("es-CO")} reportados por verificar en esta cuota: puedes reportar hasta $${room.toLocaleString("es-CO")}.`
-          : "Los reportes por verificar ya cubren el saldo de esta cuota. Espera a que Secretaría los revise.",
-    };
-  }
-  if (await hasPendingOnlinePayment({ kind: "charge", chargeId: owned.charge.id })) {
-    return {
-      status: "error",
-      message: "Hay un pago por PSE en proceso para esta cuota. Espera la confirmación del banco antes de reportar otro pago.",
-    };
-  }
-
-  // Un mismo comprobante no puede usarse para dos cuotas (ni repetirse en la misma).
-  const [reused] = await db
-    .select({ id: paymentReports.id })
-    .from(paymentReports)
-    .where(and(eq(paymentReports.referenceCode, input.referenceCode), ne(paymentReports.status, "REJECTED")))
-    .limit(1);
-  const [alreadyPaid] = await db
-    .select({ id: billingPayments.id })
-    .from(billingPayments)
-    .where(eq(billingPayments.referenceCode, input.referenceCode))
-    .limit(1);
-  if (reused || alreadyPaid) {
-    return { status: "error", message: "Ese número de comprobante ya fue reportado. Si es un error, comunícate con Secretaría." };
-  }
+  const plan = await planChargeReport({
+    enrollmentId: owned.charge.enrollmentId,
+    chargeIds,
+    amountCop: input.amountCop,
+    referenceCode: input.referenceCode,
+  });
+  if (!plan.ok) return { status: "error", message: plan.message };
 
   const file = formData.get("receipt");
   if (!(file instanceof File) || file.size === 0) {
@@ -129,18 +101,14 @@ export async function reportChargePaymentAction(
   if (!stored.ok) return { status: "error", message: stored.message };
 
   await db.transaction(async (tx) => {
-    const [row] = await tx
-      .insert(paymentReports)
-      .values({
-        chargeId: owned.charge.id,
-        reportedBy: actor.id,
-        channel: input.channel,
-        referenceCode: input.referenceCode,
-        amountCop: input.amountCop,
-        paidOn: input.paidOn,
-        receiptKey: stored.storageKey,
-      })
-      .returning({ id: paymentReports.id });
+    const { reportIds, batchId } = await insertChargeReports(tx, {
+      rows: plan.rows,
+      reportedBy: actor.id,
+      channel: input.channel,
+      referenceCode: input.referenceCode,
+      paidOn: input.paidOn,
+      receiptKey: stored.storageKey,
+    });
     await recordAudit(
       {
         actorUserId: actor.id,
@@ -148,11 +116,12 @@ export async function reportChargePaymentAction(
         entityType: "user",
         entityId: actor.id,
         after: {
-          reportId: row!.id,
-          chargeId: owned.charge.id,
+          reportId: reportIds[0],
+          chargeId: plan.rows[0]!.chargeId,
           channel: input.channel,
           amountCop: input.amountCop,
           referenceCode: input.referenceCode,
+          ...(batchId ? { batchId, months: plan.rows.length, reportIds, chargeIds: plan.rows.map((r) => r.chargeId) } : {}),
         },
         ipAddress: ip,
       },
@@ -161,10 +130,7 @@ export async function reportChargePaymentAction(
   });
 
   refresh();
-  return {
-    status: "success",
-    message: "Recibimos tu reporte. Secretaría lo verificará con el banco y verás el abono en tu estado de cuenta.",
-  };
+  return { status: "success", message: reportSuccessMessage(plan.rows.length) };
 }
 
 const reviewSchema = z.object({
@@ -174,10 +140,17 @@ const reviewSchema = z.object({
   note: z.string().trim().max(240),
 });
 
+/** Cancela la transacción de revisión (no se abona ningún mes) con un mensaje para Secretaría. */
+class ReviewAbort extends Error {}
+
 /**
  * Secretaría coteja el reporte con el extracto. VERIFICAR abona en cartera con
  * el monto realmente recibido (puede ser menor al reportado). RECHAZAR exige
  * una nota que verá la familia. Todo queda en la bitácora.
+ *
+ * Un pago de varios meses (mismo lote) se revisa completo: el monto recibido se
+ * reparte mes a mes en orden, y si no alcanza para los últimos, esos meses se
+ * marcan como no verificados para que la familia los vea pendientes.
  */
 export async function reviewChargeReportAction(
   _prev: ReportActionState,
@@ -203,81 +176,142 @@ export async function reviewChargeReportAction(
   }
 
   const { ip } = await getRequestMeta();
-  const result = await db.transaction(async (tx) => {
-    const [report] = await tx
-      .select()
-      .from(paymentReports)
-      .where(eq(paymentReports.id, input.reportId))
-      .for("update")
-      .limit(1);
-    if (!report) return { ok: false as const, message: "Reporte no encontrado." };
-    if (report.status !== "PENDING") return { ok: false as const, message: "Este reporte ya fue revisado." };
+  const result = await db
+    .transaction(async (tx) => {
+      const [report] = await tx
+        .select()
+        .from(paymentReports)
+        .where(eq(paymentReports.id, input.reportId))
+        .for("update")
+        .limit(1);
+      if (!report) return { ok: false as const, message: "Reporte no encontrado." };
+      if (report.status !== "PENDING") return { ok: false as const, message: "Este reporte ya fue revisado." };
 
-    const now = new Date();
-    if (input.decision === "REJECT") {
-      await tx
-        .update(paymentReports)
-        .set({ status: "REJECTED", reviewNote: input.note, reviewedBy: actor.id, reviewedAt: now })
-        .where(eq(paymentReports.id, report.id));
-      await recordAudit(
-        {
-          actorUserId: actor.id,
-          action: "PAYMENT_REPORT_REJECTED",
-          entityType: "payment_report",
-          entityId: report.id,
-          after: { chargeId: report.chargeId, referenceCode: report.referenceCode, note: input.note },
-          ipAddress: ip,
-        },
-        tx,
+      // Todos los meses del mismo pago, en el orden del calendario.
+      const group = await tx
+        .select({ report: paymentReports, charge: billingCharges })
+        .from(paymentReports)
+        .innerJoin(billingCharges, eq(billingCharges.id, paymentReports.chargeId))
+        .where(
+          report.batchId
+            ? and(eq(paymentReports.batchId, report.batchId), eq(paymentReports.status, "PENDING"))
+            : eq(paymentReports.id, report.id),
+        )
+        .orderBy(asc(billingCharges.billingMonth), asc(billingCharges.dueDate))
+        .for("update");
+      if (group.length === 0) return { ok: false as const, message: "La cuota ya no existe." };
+
+      const now = new Date();
+      if (input.decision === "REJECT") {
+        for (const { report: r } of group) {
+          await tx
+            .update(paymentReports)
+            .set({ status: "REJECTED", reviewNote: input.note, reviewedBy: actor.id, reviewedAt: now })
+            .where(eq(paymentReports.id, r.id));
+          await recordAudit(
+            {
+              actorUserId: actor.id,
+              action: "PAYMENT_REPORT_REJECTED",
+              entityType: "payment_report",
+              entityId: r.id,
+              after: { chargeId: r.chargeId, referenceCode: r.referenceCode, note: input.note, batchId: r.batchId },
+              ipAddress: ip,
+            },
+            tx,
+          );
+        }
+        return { ok: true as const, message: "Reporte rechazado. La familia verá el motivo." };
+      }
+
+      const { allocations, leftoverCop } = allocateInOrder(
+        input.amountCop,
+        group.map(({ charge }) => ({ chargeId: charge.id, pendingCop: computePendingAmount(charge) })),
       );
-      return { ok: true as const, message: "Reporte rechazado. La familia verá el motivo." };
-    }
+      if (leftoverCop > 0) {
+        const pendingTotal = input.amountCop - leftoverCop;
+        return {
+          ok: false as const,
+          message: `El monto supera el saldo actual ${group.length > 1 ? "de los meses" : "de la cuota"} ($${pendingTotal.toLocaleString("es-CO")}).`,
+        };
+      }
 
-    const res = await applyChargePayment(tx, {
-      chargeId: report.chargeId,
-      amountCop: input.amountCop,
-      channel: report.channel,
-      referenceCode: report.referenceCode,
-      recordedBy: actor.id,
-      paidAt: new Date(`${report.paidOn}T12:00:00-05:00`),
-      notes: `Reporte de la familia verificado contra extracto.${input.note ? ` ${input.note}` : ""}`,
-    });
-    if (res.kind === "exceeds") {
+      const receipts: string[] = [];
+      for (const [i, { report: r }] of group.entries()) {
+        const amount = allocations[i]!.amountCop;
+        if (amount <= 0) {
+          const note = "El valor que ingresó solo alcanzó para los meses anteriores de este mismo pago.";
+          await tx
+            .update(paymentReports)
+            .set({ status: "REJECTED", reviewNote: note, reviewedBy: actor.id, reviewedAt: now })
+            .where(eq(paymentReports.id, r.id));
+          await recordAudit(
+            {
+              actorUserId: actor.id,
+              action: "PAYMENT_REPORT_REJECTED",
+              entityType: "payment_report",
+              entityId: r.id,
+              after: { chargeId: r.chargeId, referenceCode: r.referenceCode, note, batchId: r.batchId },
+              ipAddress: ip,
+            },
+            tx,
+          );
+          continue;
+        }
+        const res = await applyChargePayment(tx, {
+          chargeId: r.chargeId,
+          amountCop: amount,
+          channel: r.channel,
+          referenceCode: r.referenceCode,
+          recordedBy: actor.id,
+          paidAt: new Date(`${r.paidOn}T12:00:00-05:00`),
+          notes: `Reporte de la familia verificado contra extracto${group.length > 1 ? ` (pago de ${group.length} meses)` : ""}.${input.note ? ` ${input.note}` : ""}`,
+        });
+        if (res.kind === "exceeds") {
+          throw new ReviewAbort(`El monto supera el saldo actual de la cuota ($${res.pendingCop.toLocaleString("es-CO")}).`);
+        }
+        if (res.kind === "not_found") throw new ReviewAbort("La cuota ya no existe.");
+
+        await tx
+          .update(paymentReports)
+          .set({
+            status: "VERIFIED",
+            reviewNote: input.note,
+            reviewedBy: actor.id,
+            reviewedAt: now,
+            billingPaymentId: res.paymentId,
+          })
+          .where(eq(paymentReports.id, r.id));
+        await recordAudit(
+          {
+            actorUserId: actor.id,
+            action: "PAYMENT_REPORT_VERIFIED",
+            entityType: "payment_report",
+            entityId: r.id,
+            after: {
+              chargeId: r.chargeId,
+              reportedCop: r.amountCop,
+              receivedCop: amount,
+              receipt: res.receipt,
+              batchId: r.batchId,
+            },
+            ipAddress: ip,
+          },
+          tx,
+        );
+        receipts.push(res.receipt);
+      }
       return {
-        ok: false as const,
-        message: `El monto supera el saldo actual de la cuota ($${res.pendingCop.toLocaleString("es-CO")}).`,
+        ok: true as const,
+        message:
+          receipts.length > 1
+            ? `${receipts.length} meses verificados y abonados · Recibos ${receipts.join(", ")}.`
+            : `Pago verificado y abonado · Recibo ${receipts[0]}.`,
       };
-    }
-    if (res.kind === "not_found") return { ok: false as const, message: "La cuota ya no existe." };
-
-    await tx
-      .update(paymentReports)
-      .set({
-        status: "VERIFIED",
-        reviewNote: input.note,
-        reviewedBy: actor.id,
-        reviewedAt: now,
-        billingPaymentId: res.paymentId,
-      })
-      .where(eq(paymentReports.id, report.id));
-    await recordAudit(
-      {
-        actorUserId: actor.id,
-        action: "PAYMENT_REPORT_VERIFIED",
-        entityType: "payment_report",
-        entityId: report.id,
-        after: {
-          chargeId: report.chargeId,
-          reportedCop: report.amountCop,
-          receivedCop: input.amountCop,
-          receipt: res.receipt,
-        },
-        ipAddress: ip,
-      },
-      tx,
-    );
-    return { ok: true as const, message: `Pago verificado y abonado · Recibo ${res.receipt}.` };
-  });
+    })
+    .catch((err: unknown) => {
+      if (err instanceof ReviewAbort) return { ok: false as const, message: err.message };
+      throw err;
+    });
 
   if (!result.ok) return { status: "error", message: result.message };
   refresh();

@@ -7,11 +7,9 @@ import { copyText } from "@/components/pagos/FamilyPayPanel";
 import { pillButtonClass } from "@/components/ui/PillButton";
 import {
   beginMfaEnrollmentAction,
-  cancelLoginMfaAction,
   confirmMfaEnrollmentAction,
   disableMfaAction,
   regenerateRecoveryCodesAction,
-  verifyLoginMfaAction,
   type MfaActionState,
 } from "@/modules/core/auth/mfa-actions";
 
@@ -44,44 +42,6 @@ function CodeInput({ id, recovery = false, describedBy }: { id: string; recovery
       aria-describedby={describedBy}
       className="input mt-1 min-h-14 max-w-56 text-center font-mono text-2xl font-black tracking-[0.4em] tabular"
     />
-  );
-}
-
-/** Paso del código en el ingreso. */
-export function MfaLoginForm() {
-  const id = useId();
-  const [state, action, pending] = useActionState(verifyLoginMfaAction, IDLE);
-  const [recovery, setRecovery] = useState(false);
-  return (
-    <div className="grid gap-4">
-      <form action={action} className="grid gap-3">
-        <label htmlFor={`${id}-code`} className="field-label">
-          {recovery ? "Código de recuperación" : "Código del autenticador"}
-        </label>
-        <CodeInput key={String(recovery)} id={`${id}-code`} recovery={recovery} describedBy={state.message ? `${id}-err` : undefined} />
-        {state.message && (
-          <p id={`${id}-err`} role="alert" className="text-sm font-bold text-red-solid">
-            {state.message}
-          </p>
-        )}
-        <div>
-          <button type="submit" disabled={pending} className={pillButtonClass({ variant: "navy" })}>
-            {pending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <ShieldCheck className="size-4" aria-hidden />}
-            Verificar e ingresar
-          </button>
-        </div>
-      </form>
-      <div className="flex flex-wrap items-center gap-4 text-sm">
-        <button type="button" onClick={() => setRecovery((r) => !r)} className="font-bold text-cobalt underline-offset-2 hover:underline">
-          {recovery ? "Usar el código de la app" : "¿Perdiste el celular? Usa un código de recuperación"}
-        </button>
-        <form action={cancelLoginMfaAction}>
-          <button type="submit" className="font-bold text-muted underline-offset-2 hover:underline">
-            Volver
-          </button>
-        </form>
-      </div>
-    </div>
   );
 }
 
@@ -155,8 +115,8 @@ export function MfaSetupPanel({
         </p>
         <RecoveryCodes codes={confirm.recoveryCodes} />
         <div>
-          <Link href="/dashboard" className={pillButtonClass({ variant: "navy" })}>
-            Ya los guardé · Ir al Campus
+          <Link href="/seguridad" className={pillButtonClass({ variant: "navy" })}>
+            Ya los guardé · Volver
           </Link>
         </div>
       </div>
@@ -189,8 +149,7 @@ export function MfaSetupPanel({
 
         {mandatory ? (
           <p className="text-xs text-muted">
-            Para tu rol el autenticador es obligatorio. Si cambias de celular, otra persona de administración puede
-            restablecerlo para que lo configures de nuevo.
+            Si cambias de celular, otra persona de administración puede restablecer tu acceso.
           </p>
         ) : (
           <form action={disableAction} className="grid gap-2 border-t border-line pt-4">
@@ -220,10 +179,13 @@ export function MfaSetupPanel({
     <div className="grid gap-5">
       {!ready ? (
         <div className="grid gap-3">
+          <p className="text-sm text-ink-2">
+            Opcional. Si ya usas una app de códigos, puedes agregarla como otra forma de confirmar. Para la mayoría basta
+            con la huella / Face ID o el código al correo.
+          </p>
           <ol className="grid list-decimal gap-1.5 pl-5 text-sm text-ink-2">
             <li>
-              Instala en tu celular <strong>Google Authenticator</strong> o <strong>Microsoft Authenticator</strong>
-              (gratis).
+              Abre tu app de códigos (<strong>Google Authenticator</strong>, <strong>Microsoft Authenticator</strong>…).
             </li>
             <li>Escanea el código QR que te mostraremos.</li>
             <li>Escribe el código de 6 dígitos que aparece en la app.</li>

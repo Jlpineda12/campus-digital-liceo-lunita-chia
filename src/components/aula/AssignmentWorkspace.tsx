@@ -22,10 +22,11 @@ import {
 } from "@/modules/aula/actions";
 import type { ActivitySubmissionRow } from "@/modules/aula/queries";
 import type { SieeScale } from "@/modules/siga/siee-grades/scale";
+import { stableDateTimeFormat } from "@/components/ui/stable-date-format";
 
 const INITIAL: AulaActionState = { status: "idle" };
 
-const dateFormat = new Intl.DateTimeFormat("es-CO", {
+const dateFormat = stableDateTimeFormat("es-CO", {
   day: "numeric",
   month: "short",
   hour: "numeric",

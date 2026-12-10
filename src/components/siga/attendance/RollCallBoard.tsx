@@ -11,8 +11,9 @@ import {
   type AttendanceStatus,
 } from "@/modules/siga/attendance/meta";
 import type { RollCallStudent } from "@/modules/siga/attendance/queries";
+import { stableDateTimeFormat } from "@/components/ui/stable-date-format";
 
-const timeFormat = new Intl.DateTimeFormat("es-CO", { hour: "numeric", minute: "2-digit" });
+const timeFormat = stableDateTimeFormat("es-CO", { hour: "numeric", minute: "2-digit" });
 
 const BUTTON_STYLES: Record<AttendanceStatus, { active: string; idle: string }> = {
   PRESENT: {

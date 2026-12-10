@@ -78,6 +78,14 @@ export const AUDIT_ACTIONS = [
   "MFA_RESET_BY_ADMIN",
   "MFA_LOGIN_FAILED",
   "MFA_RECOVERY_CODE_USED",
+  // Segundo paso sin apps: llaves de acceso, código al correo y equipos de confianza
+  "MFA_EMAIL_CODE_SENT",
+  "PASSKEY_ADDED",
+  "PASSKEY_REMOVED",
+  "TRUSTED_DEVICE_ADDED",
+  "TRUSTED_DEVICES_FORGOTTEN",
+  "IDENTITY_CONFIRMED",
+  "SECOND_FACTOR_RESET_BY_ADMIN",
   // Seguridad de acceso y cuentas
   "USER_LOGIN",
   "USER_LOGIN_FAILED",

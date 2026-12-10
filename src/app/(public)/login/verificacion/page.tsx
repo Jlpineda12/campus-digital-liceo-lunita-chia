@@ -1,19 +1,20 @@
 import { ShieldCheck } from "lucide-react";
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
-import { MfaLoginForm } from "@/components/auth/MfaForms";
+import { LoginSecondStep } from "@/components/auth/SecondFactor";
 import { PublicFrame } from "@/components/layout/PublicFrame";
-import { getMfaLoginChallenge } from "@/modules/core/auth/mfa";
+import { getChallenge, getFactorSummary } from "@/modules/core/auth/second-factor";
 
-export const metadata: Metadata = { title: "Verificación en dos pasos" };
+export const metadata: Metadata = { title: "Confirma que eres tú" };
 
 /**
- * Segundo paso del ingreso del personal: la contraseña ya fue correcta y falta
- * el código de 6 dígitos del autenticador (o un código de recuperación).
+ * Segundo paso del ingreso del personal, sin instalar nada: huella / Face ID /
+ * PIN del equipo (llave de acceso) o un código de 6 dígitos al correo.
  */
 export default async function VerificacionPage() {
-  const challenge = await getMfaLoginChallenge();
+  const challenge = await getChallenge("login");
   if (!challenge) redirect("/login?verificacion=vencida");
+  const f = await getFactorSummary(challenge.userId);
 
   return (
     <PublicFrame narrow>
@@ -21,12 +22,13 @@ export default async function VerificacionPage() {
         <span className="grid size-14 place-items-center rounded-icon bg-sky-l text-sky-solid">
           <ShieldCheck className="size-7" aria-hidden />
         </span>
-        <h1 className="mt-4 text-step-3">Verificación en dos pasos</h1>
+        <h1 className="mt-4 text-step-3">Confirma que eres tú</h1>
         <p className="mt-2 mb-6 text-muted">
-          Abre tu app de autenticación (Google Authenticator, Microsoft Authenticator…) y escribe el código de 6 dígitos de
-          «Liceo Lunita». Cambia cada 30 segundos.
+          {f.passkeys > 0
+            ? "Tu contraseña es correcta. Para terminar, usa la huella, Face ID o PIN de este equipo, o pide un código a tu correo."
+            : "Tu contraseña es correcta. Para terminar, te enviamos un código de 6 dígitos a tu correo. No necesitas instalar nada."}
         </p>
-        <MfaLoginForm />
+        <LoginSecondStep hasPasskey={f.passkeys > 0} hasTotp={f.totp} maskedEmail={f.maskedEmail} />
       </div>
     </PublicFrame>
   );

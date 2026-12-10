@@ -10,6 +10,7 @@ import {
   grades,
   groups,
   guardianLinks,
+  onlinePaymentItems,
   onlinePayments,
   paymentReports,
   users,
@@ -23,6 +24,7 @@ import type {
 } from "@/db/schema/matriculas";
 import { todayInBogota } from "@/modules/core/academic-structure/queries";
 import { computeNetAmount, computePendingAmount, deriveChargeStatus } from "./calculator";
+import { monthsLabel } from "./multi-month-rules";
 import { chargeReference } from "./payment-methods";
 
 const student = alias(users, "student");
@@ -47,6 +49,8 @@ export interface ChargeReportRow {
   hasReceipt: boolean;
   chargePendingCop: number;
   expectedReference: string;
+  /** Pago de varios meses con un solo comprobante: lo que se reportó para cada mes. */
+  months: Array<{ concept: string; amountCop: number; pendingCop: number }>;
 }
 
 export async function getPendingChargeReports(): Promise<ChargeReportRow[]> {
@@ -62,6 +66,7 @@ export async function getPendingChargeReports(): Promise<ChargeReportRow[]> {
       paidOn: paymentReports.paidOn,
       createdAt: paymentReports.createdAt,
       receiptKey: paymentReports.receiptKey,
+      batchId: paymentReports.batchId,
       chargeAmount: billingCharges.amountCop,
       chargeDiscount: billingCharges.discountCop,
       chargePaid: billingCharges.paidCop,
@@ -80,30 +85,46 @@ export async function getPendingChargeReports(): Promise<ChargeReportRow[]> {
     .innerJoin(groups, eq(groups.id, enrollments.groupId))
     .leftJoin(reporter, eq(reporter.id, paymentReports.reportedBy))
     .where(eq(paymentReports.status, "PENDING"))
-    .orderBy(asc(paymentReports.createdAt))
-    .limit(200);
+    .orderBy(asc(paymentReports.createdAt), asc(billingCharges.billingMonth))
+    .limit(300);
 
-  return rows.map((r) => ({
-    id: r.id,
-    chargeId: r.chargeId,
-    concept: r.concept,
-    studentName: `${r.studentFirst} ${r.studentLast}`,
-    groupName: r.groupName,
-    reporterName: r.reporterFirst ? `${r.reporterFirst} ${r.reporterLast ?? ""}`.trim() : "—",
-    channel: r.channel,
-    referenceCode: r.referenceCode,
-    amountCop: r.amountCop,
-    paidOn: r.paidOn,
-    createdAt: r.createdAt,
-    hasReceipt: Boolean(r.receiptKey),
-    chargePendingCop: computePendingAmount({
-      amountCop: r.chargeAmount,
-      discountCop: r.chargeDiscount,
-      paidCop: r.chargePaid,
-      status: r.chargeStatus,
-    }),
-    expectedReference: chargeReference(r.enrollmentId, r.billingMonth),
-  }));
+  // Los meses de un mismo pago (lote) se revisan juntos: una tarjeta por lote.
+  const batches = new Map<string, typeof rows>();
+  for (const r of rows) {
+    const key = r.batchId ?? r.id;
+    batches.set(key, [...(batches.get(key) ?? []), r]);
+  }
+
+  return [...batches.values()].map((list) => {
+    const first = list[0]!;
+    const months = list.map((r) => ({
+      concept: r.concept,
+      amountCop: r.amountCop,
+      pendingCop: computePendingAmount({
+        amountCop: r.chargeAmount,
+        discountCop: r.chargeDiscount,
+        paidCop: r.chargePaid,
+        status: r.chargeStatus,
+      }),
+    }));
+    return {
+      id: first.id,
+      chargeId: first.chargeId,
+      concept: monthsLabel(list.map((r) => r.concept)),
+      studentName: `${first.studentFirst} ${first.studentLast}`,
+      groupName: first.groupName,
+      reporterName: first.reporterFirst ? `${first.reporterFirst} ${first.reporterLast ?? ""}`.trim() : "—",
+      channel: first.channel,
+      referenceCode: first.referenceCode,
+      amountCop: months.reduce((sum, m) => sum + m.amountCop, 0),
+      paidOn: first.paidOn,
+      createdAt: first.createdAt,
+      hasReceipt: Boolean(first.receiptKey),
+      chargePendingCop: months.reduce((sum, m) => sum + m.pendingCop, 0),
+      expectedReference: chargeReference(first.enrollmentId, first.billingMonth),
+      months,
+    };
+  });
 }
 
 /* ------------------------------- Cobro mensual ------------------------------- */
@@ -324,6 +345,7 @@ export async function getOnlinePaymentsLog(limit = 60): Promise<OnlinePaymentRow
       concept: billingCharges.concept,
       chargeId: onlinePayments.chargeId,
       applicationId: onlinePayments.applicationId,
+      months: sql<number>`(select count(*)::int from ${onlinePaymentItems} where ${onlinePaymentItems.onlinePaymentId} = ${onlinePayments.id})`,
     })
     .from(onlinePayments)
     .leftJoin(billingCharges, eq(billingCharges.id, onlinePayments.chargeId))
@@ -336,7 +358,13 @@ export async function getOnlinePaymentsLog(limit = 60): Promise<OnlinePaymentRow
     amountCop: r.amountCop,
     method: r.method,
     providerTxId: r.providerTxId,
-    target: r.concept ?? (r.applicationId ? "Matrícula (solicitud)" : "—"),
+    target: r.concept
+      ? r.months > 1
+        ? `${r.concept} + ${r.months - 1} ${r.months === 2 ? "mes" : "meses"} más`
+        : r.concept
+      : r.applicationId
+        ? "Matrícula (solicitud)"
+        : "—",
     anomaly: r.anomaly,
     applied: Boolean(r.appliedAt),
     createdAt: r.createdAt,

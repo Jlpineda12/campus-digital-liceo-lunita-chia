@@ -1,9 +1,9 @@
 "use server";
 
-import { and, eq, ne } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { billingPayments, paymentReports, publicPayChallenges } from "@/db/schema";
+import { publicPayChallenges } from "@/db/schema";
 import { todayInBogota } from "@/modules/core/academic-structure/queries";
 import { checkThrottle, recordAudit } from "@/modules/core/audit/service";
 import { formText } from "@/modules/core/auth/schemas";
@@ -21,8 +21,9 @@ import {
 } from "@/modules/matriculas/public-guard";
 import { savePrivateAdmissionFile } from "@/modules/matriculas/storage";
 import type { CheckoutState } from "@/modules/siga/cartera/online-actions";
-import { computePendingAmount } from "@/modules/siga/cartera/calculator";
-import { createOnlineCheckout, hasPendingOnlinePayment, pendingReportedCop } from "@/modules/siga/cartera/online-payments";
+import { chargesBusyMessage, readChargeIds, resolvePayableCharges } from "@/modules/siga/cartera/multi-month";
+import { createOnlineCheckout } from "@/modules/siga/cartera/online-payments";
+import { insertChargeReports, planChargeReport, reportSuccessMessage } from "@/modules/siga/cartera/report-core";
 import { normalizeReportReference, REPORTABLE_CHANNELS } from "@/modules/siga/cartera/payment-methods";
 import type { ReportActionState } from "@/modules/siga/cartera/report-actions";
 import {
@@ -243,13 +244,16 @@ async function requirePortalFamily(): Promise<{ family: PublicFamilyKey; ip: str
   return { family, ip };
 }
 
-/** PSE de una cuota desde el portal público. El monto lo calcula el servidor. */
+/**
+ * PSE de una o varias cuotas (meses seguidos) desde el portal público. El total
+ * lo calcula el servidor con el saldo de cada cuota.
+ */
 export async function startPublicChargeCheckoutAction(
   _prev: CheckoutState,
   formData: FormData,
 ): Promise<CheckoutState> {
-  const chargeId = formText(formData, "chargeId") ?? "";
-  if (!z.uuid().safeParse(chargeId).success) return { status: "error", message: "Cuota inválida." };
+  const chargeIds = readChargeIds(formData);
+  if (!chargeIds) return { status: "error", message: "Cuota inválida." };
   const who = await requirePortalFamily();
   if (!who) return { status: "error", message: SESSION_EXPIRED };
   const { family, ip } = who;
@@ -263,31 +267,20 @@ export async function startPublicChargeCheckoutAction(
   });
   if (throttle.blocked) return { status: "error", message: "Demasiados intentos de pago. Intenta más tarde." };
 
-  const owned = await getChargeForPublicFamily(family, chargeId);
+  // La primera cuota prueba que la matrícula es de este estudiante; las demás deben ser de la misma.
+  const owned = await getChargeForPublicFamily(family, chargeIds[0]!);
   if (!owned) return { status: "error", message: "No encontramos esa cuota en el estado de cuenta." };
-  const pending = computePendingAmount(owned.charge);
-  if (pending <= 0) return { status: "error", message: "Esta cuota ya está saldada." };
+  const payable = await resolvePayableCharges(owned.charge.enrollmentId, chargeIds);
+  if (!payable.ok) return { status: "error", message: payable.message };
 
   // Evita el doble pago: un reporte de transferencia por verificar o un PSE en curso.
-  const [manual] = await db
-    .select({ id: paymentReports.id })
-    .from(paymentReports)
-    .where(and(eq(paymentReports.chargeId, chargeId), eq(paymentReports.status, "PENDING")))
-    .limit(1);
-  if (manual) {
-    return {
-      status: "error",
-      message: "Ya reportaste un pago de esta cuota y Secretaría lo está verificando. Espera la verificación antes de pagar de nuevo.",
-    };
-  }
-  if (await hasPendingOnlinePayment({ kind: "charge", chargeId })) {
-    return { status: "error", message: "Hay un pago por PSE en proceso para esta cuota. Espera la confirmación del banco." };
-  }
+  const busy = await chargesBusyMessage(chargeIds);
+  if (busy) return { status: "error", message: busy };
 
   const res = await createOnlineCheckout({
-    target: { kind: "charge", chargeId },
+    target: { kind: "charge", items: payable.charges.map((c) => ({ chargeId: c.id, amountCop: c.pendingCop })) },
     throttleKey: { entityType: "online_payment_public", entityId: family.studentId },
-    amountCop: pending,
+    amountCop: payable.totalCop,
     createdBy: family.guardianId,
     customerEmail: family.guardianEmail ?? undefined,
     customerName: family.guardianName,
@@ -297,9 +290,8 @@ export async function startPublicChargeCheckoutAction(
 }
 
 const reportSchema = z.object({
-  chargeId: z.uuid({ error: "Cuota inválida." }),
   channel: z.enum(REPORTABLE_CHANNELS, { error: "Selecciona cómo pagaste." }),
-  amountCop: z.coerce.number().int().min(1000, "El monto mínimo es $1.000."),
+  amountCop: z.coerce.number().int().min(1000, "El monto mínimo es $1.000.").max(50_000_000, "Monto inválido."),
   referenceCode: z.string().min(4, "Escribe el número de comprobante o referencia que te dio el banco."),
   paidOn: z.iso.date({ error: "Indica la fecha del pago." }),
 });
@@ -310,16 +302,18 @@ function daysBetween(a: string, b: string): number {
 
 /**
  * La familia reporta un pago por Bre-B, Nequi o transferencia desde el portal
- * público. Queda «por verificar» hasta que Secretaría lo coteje con el banco.
- * Mismas reglas que `reportChargePaymentAction` (cartera), pero identificando
- * con los dos documentos en lugar de una sesión.
+ * público, de una cuota o de varios meses seguidos. Queda «por verificar» hasta
+ * que Secretaría lo coteje con el banco. Mismas reglas que
+ * `reportChargePaymentAction` (cartera), pero identificando con los dos
+ * documentos en lugar de una sesión.
  */
 export async function reportPublicChargePaymentAction(
   _prev: ReportActionState,
   formData: FormData,
 ): Promise<ReportActionState> {
+  const chargeIds = readChargeIds(formData);
+  if (!chargeIds) return { status: "error", message: "Cuota inválida." };
   const parsed = reportSchema.safeParse({
-    chargeId: formText(formData, "chargeId"),
     channel: formText(formData, "channel"),
     amountCop: (formText(formData, "amountCop") ?? "").replace(/[^0-9]/g, ""),
     referenceCode: normalizeReportReference(formText(formData, "referenceCode") ?? ""),
@@ -345,50 +339,20 @@ export async function reportPublicChargePaymentAction(
     return { status: "error", message: "Has enviado muchos reportes seguidos. Intenta de nuevo más tarde." };
   }
 
-  const owned = await getChargeForPublicFamily(family, input.chargeId);
+  const owned = await getChargeForPublicFamily(family, chargeIds[0]!);
   if (!owned) return { status: "error", message: "No encontramos esa cuota en el estado de cuenta." };
 
   const age = daysBetween(todayInBogota(), input.paidOn);
   if (age < 0) return { status: "error", message: "La fecha del pago no puede ser futura." };
   if (age > 90) return { status: "error", message: "Para pagos de hace más de 90 días, acércate a Secretaría." };
 
-  const pending = computePendingAmount(owned.charge);
-  if (pending <= 0) return { status: "error", message: "Esta cuota ya está saldada." };
-  if (input.amountCop > pending) {
-    return { status: "error", message: `El monto supera el saldo de la cuota ($${pending.toLocaleString("es-CO")}).` };
-  }
-  const alreadyReported = await pendingReportedCop(owned.charge.id);
-  if (alreadyReported > 0 && input.amountCop > pending - alreadyReported) {
-    const room = Math.max(0, pending - alreadyReported);
-    return {
-      status: "error",
-      message:
-        room > 0
-          ? `Ya hay $${alreadyReported.toLocaleString("es-CO")} reportados por verificar en esta cuota: puedes reportar hasta $${room.toLocaleString("es-CO")}.`
-          : "Los reportes por verificar ya cubren el saldo de esta cuota. Espera a que Secretaría los revise.",
-    };
-  }
-  if (await hasPendingOnlinePayment({ kind: "charge", chargeId: owned.charge.id })) {
-    return {
-      status: "error",
-      message: "Hay un pago por PSE en proceso para esta cuota. Espera la confirmación del banco antes de reportar otro pago.",
-    };
-  }
-
-  // Un mismo comprobante no puede usarse para dos cuotas (ni repetirse en la misma).
-  const [reused] = await db
-    .select({ id: paymentReports.id })
-    .from(paymentReports)
-    .where(and(eq(paymentReports.referenceCode, input.referenceCode), ne(paymentReports.status, "REJECTED")))
-    .limit(1);
-  const [alreadyPaid] = await db
-    .select({ id: billingPayments.id })
-    .from(billingPayments)
-    .where(eq(billingPayments.referenceCode, input.referenceCode))
-    .limit(1);
-  if (reused || alreadyPaid) {
-    return { status: "error", message: "Ese número de comprobante ya fue reportado. Si es un error, comunícate con Secretaría." };
-  }
+  const plan = await planChargeReport({
+    enrollmentId: owned.charge.enrollmentId,
+    chargeIds,
+    amountCop: input.amountCop,
+    referenceCode: input.referenceCode,
+  });
+  if (!plan.ok) return { status: "error", message: plan.message };
 
   const file = formData.get("receipt");
   if (!(file instanceof File) || file.size === 0) {
@@ -402,18 +366,14 @@ export async function reportPublicChargePaymentAction(
   await recordPublicUpload(uploadKey, ip, { kind: "pago", sizeBytes: file.size });
 
   await db.transaction(async (tx) => {
-    const [row] = await tx
-      .insert(paymentReports)
-      .values({
-        chargeId: owned.charge.id,
-        reportedBy: family.guardianId,
-        channel: input.channel,
-        referenceCode: input.referenceCode,
-        amountCop: input.amountCop,
-        paidOn: input.paidOn,
-        receiptKey: stored.storageKey,
-      })
-      .returning({ id: paymentReports.id });
+    const { reportIds, batchId } = await insertChargeReports(tx, {
+      rows: plan.rows,
+      reportedBy: family.guardianId,
+      channel: input.channel,
+      referenceCode: input.referenceCode,
+      paidOn: input.paidOn,
+      receiptKey: stored.storageKey,
+    });
     await recordAudit(
       {
         actorUserId: null,
@@ -421,12 +381,13 @@ export async function reportPublicChargePaymentAction(
         entityType: "public_student",
         entityId: family.studentId,
         after: {
-          reportId: row!.id,
-          chargeId: owned.charge.id,
+          reportId: reportIds[0],
+          chargeId: plan.rows[0]!.chargeId,
           channel: input.channel,
           amountCop: input.amountCop,
           referenceCode: input.referenceCode,
           source: "portal-publico",
+          ...(batchId ? { batchId, months: plan.rows.length, reportIds, chargeIds: plan.rows.map((r) => r.chargeId) } : {}),
         },
         ipAddress: ip,
       },
@@ -434,8 +395,5 @@ export async function reportPublicChargePaymentAction(
     );
   });
 
-  return {
-    status: "success",
-    message: "Recibimos tu reporte. Secretaría lo verificará con el banco y el abono aparecerá en el estado de cuenta.",
-  };
+  return { status: "success", message: reportSuccessMessage(plan.rows.length).replace("tu estado", "el estado") };
 }

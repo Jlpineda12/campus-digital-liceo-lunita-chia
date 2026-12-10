@@ -2,14 +2,25 @@
 
 import { ShieldAlert } from "lucide-react";
 import { useActionState, useEffect } from "react";
+import { ConfirmIdentity } from "@/components/auth/SecondFactor";
 import { pillButtonClass } from "@/components/ui/PillButton";
 import { emitToast } from "@/components/ui/ToastViewport";
 import { BRE_B_KEY_LABELS, BRE_B_KEY_TYPES } from "@/modules/siga/cartera/payment-methods";
 import type { PaymentSettingsAdminView } from "@/modules/siga/cartera/payment-settings";
 import { savePaymentSettingsAction, type SettingsActionState } from "@/modules/siga/cartera/settings-actions";
 
-/** Datos donde consignan las familias. Cambiarlos exige escribir CONFIRMAR. */
-export function PaymentSettingsForm({ settings }: { settings: PaymentSettingsAdminView }) {
+/**
+ * Datos donde consignan las familias. Cambiarlos exige escribir CONFIRMAR y haber
+ * confirmado la identidad hace poco (huella / Face ID o código al correo).
+ */
+export function PaymentSettingsForm({
+  settings,
+  confirm,
+}: {
+  settings: PaymentSettingsAdminView;
+  /** Si falta «Confirma que eres tú»: con qué puede confirmar. */
+  confirm: { hasPasskey: boolean; hasTotp: boolean; maskedEmail: string | null } | null;
+}) {
   const [state, action, pending] = useActionState<SettingsActionState, FormData>(savePaymentSettingsAction, {
     status: "idle",
   });
@@ -19,6 +30,15 @@ export function PaymentSettingsForm({ settings }: { settings: PaymentSettingsAdm
   }, [state]);
 
   return (
+    <>
+    {confirm && (
+      <div className="max-w-4xl">
+        <ConfirmIdentity
+          {...confirm}
+          description="Cambiar las cuentas donde pagan las familias es delicado. Confirma que eres tú antes de guardar (vale 10 minutos)."
+        />
+      </div>
+    )}
     <form action={action} className="grid max-w-4xl gap-6">
       <section className="card grid gap-4 bg-white">
         <header>
@@ -106,25 +126,14 @@ export function PaymentSettingsForm({ settings }: { settings: PaymentSettingsAdm
           Escribe CONFIRMAR para guardar
           <input name="confirm" required autoComplete="off" className="input min-h-11 text-sm uppercase" />
         </label>
-        <label className="grid max-w-xs gap-1 text-xs font-bold text-muted">
-          Código de tu autenticador (6 dígitos)
-          <input
-            name="mfaCode"
-            inputMode="numeric"
-            autoComplete="one-time-code"
-            pattern="[0-9]{6}"
-            maxLength={6}
-            placeholder="000000"
-            className="input min-h-11 font-mono text-sm tracking-[0.3em]"
-          />
-          <span className="font-normal">Se pide siempre que cambies la cuenta donde consignan las familias.</span>
-        </label>
         <div>
-          <button type="submit" disabled={pending} className={pillButtonClass({ variant: "navy" })}>
+          <button type="submit" disabled={pending || confirm !== null} className={pillButtonClass({ variant: "navy" })}>
             {pending ? "Guardando…" : "Guardar medios de pago"}
           </button>
+          {confirm && <p className="mt-2 text-xs text-muted">Primero confirma que eres tú (arriba).</p>}
         </div>
       </section>
     </form>
+    </>
   );
 }

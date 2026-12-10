@@ -9,8 +9,8 @@ import { cx } from "@/components/ui/cx";
 import { pillButtonClass } from "@/components/ui/PillButton";
 import { getCurrentAcademicContext } from "@/modules/core/academic-structure/queries";
 import { requirePermission } from "@/modules/core/auth/guards";
-import { getMfaState } from "@/modules/core/auth/mfa";
 import { canUseMfa, MFA_REQUIRED_ROLES } from "@/modules/core/auth/mfa-policy";
+import { confirmationPending, getFactorSummary } from "@/modules/core/auth/second-factor";
 import { can } from "@/modules/core/auth/permissions";
 import { isRole, ROLE_META, ROLES, type Role } from "@/modules/core/auth/roles";
 import { getManagedUserDetail, listUsersDirectory } from "@/modules/core/users/queries";
@@ -75,11 +75,11 @@ export default async function UsuariosAdminPage({ searchParams }: { searchParams
   const startIndex = directory.total === 0 ? 0 : (directory.page - 1) * directory.pageSize + 1;
   const endIndex = Math.min(directory.page * directory.pageSize, directory.total);
 
-  // Estado del autenticador de la persona elegida y de quien administra (en paralelo).
+  // Segundo paso de la persona elegida y si quien administra debe confirmar antes (en paralelo).
   const showMfaCard = Boolean(selectedUser && canManage && canUseMfa(selectedUser.role));
-  const [selectedMfa, actorMfa] = showMfaCard && selectedUser
-    ? await Promise.all([getMfaState(selectedUser.id), getMfaState(actor.id)])
-    : [null, null];
+  const [selectedFactors, actorFactors, actorPending] = showMfaCard && selectedUser
+    ? await Promise.all([getFactorSummary(selectedUser.id), getFactorSummary(actor.id), confirmationPending(actor)])
+    : [null, null, false];
 
   return (
     <div className="grid gap-6">
@@ -156,10 +156,16 @@ export default async function UsuariosAdminPage({ searchParams }: { searchParams
           key={`mfa-${selectedUser.id}`}
           userId={selectedUser.id}
           fullName={`${selectedUser.firstName} ${selectedUser.lastName}`}
-          enabled={selectedMfa?.enabled ?? false}
+          passkeys={selectedFactors?.passkeys ?? 0}
+          totp={selectedFactors?.totp ?? false}
+          hasEmail={Boolean(selectedFactors?.maskedEmail)}
           mandatory={MFA_REQUIRED_ROLES.includes(selectedUser.role)}
           isSelf={selectedUser.id === actor.id}
-          actorHasMfa={actorMfa?.enabled ?? false}
+          confirm={
+            actorPending && actorFactors
+              ? { hasPasskey: actorFactors.passkeys > 0, hasTotp: actorFactors.totp, maskedEmail: actorFactors.maskedEmail }
+              : null
+          }
         />
       )}
 

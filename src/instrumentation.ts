@@ -7,4 +7,9 @@ export function register(): void {
       "DEMO_LOGIN_ENABLED=true no está permitido en producción: daría acceso sin contraseña a cuentas semilla.",
     );
   }
+  // Sin esta llave fallan el segundo paso al ingresar, el expediente de matrícula y las
+  // credenciales temporales. Mejor no arrancar que fallarle a una familia a mitad del proceso.
+  if (process.env.NODE_ENV === "production" && (process.env.CREDENTIALS_ENCRYPTION_KEY?.trim().length ?? 0) < 32) {
+    throw new Error("Falta CREDENTIALS_ENCRYPTION_KEY (mínimo 32 caracteres) en producción.");
+  }
 }

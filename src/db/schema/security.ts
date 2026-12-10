@@ -1,4 +1,4 @@
-import { index, integer, pgTable, smallint, text, uuid } from "drizzle-orm/pg-core";
+import { bigint, index, integer, pgTable, smallint, text, uuid } from "drizzle-orm/pg-core";
 import { createdAt, id, timestamptz } from "./_helpers";
 import { users } from "./core";
 
@@ -82,13 +82,65 @@ export const mfaLoginChallenges = pgTable(
     userId: uuid("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
+    /** login = 2.º paso del ingreso · confirmar = re-autenticación de una acción delicada · llave = registrar una llave de acceso. */
+    purpose: text("purpose").notNull().default("login"),
     next: text("next"),
     attempts: smallint("attempts").notNull().default(0),
     expiresAt: timestamptz("expires_at").notNull(),
     ipAddress: text("ip_address"),
+    /** Código de respaldo enviado al correo: solo su HMAC; vence a los 10 minutos. */
+    emailCodeHash: text("email_code_hash"),
+    emailCodeExpiresAt: timestamptz("email_code_expires_at"),
+    emailSentAt: timestamptz("email_sent_at"),
+    emailSends: smallint("email_sends").notNull().default(0),
+    /** Reto WebAuthn vigente para la llave de acceso (un solo uso). */
+    webauthnChallenge: text("webauthn_challenge"),
     createdAt: createdAt(),
   },
   (t) => [index("mfa_login_challenges_user_idx").on(t.userId)],
+);
+
+/**
+ * Llaves de acceso (WebAuthn / passkeys): la persona confirma con la huella,
+ * Face ID o el PIN del mismo computador o celular, sin instalar nada. Solo se
+ * guarda la llave PÚBLICA; la privada nunca sale del equipo.
+ */
+export const userPasskeys = pgTable(
+  "user_passkeys",
+  {
+    /** Id de la credencial (base64url). */
+    id: text("id").primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    publicKey: text("public_key").notNull(),
+    counter: bigint("counter", { mode: "number" }).notNull().default(0),
+    transports: text("transports").array().notNull().default([]),
+    /** «Computador de Secretaría», «iPhone de Carmen»… para reconocerla al quitarla. */
+    label: text("label").notNull(),
+    createdAt: createdAt(),
+    lastUsedAt: timestamptz("last_used_at"),
+  },
+  (t) => [index("user_passkeys_user_idx").on(t.userId)],
+);
+
+/**
+ * Equipos de confianza: tras el segundo paso, la persona puede pedir que ese
+ * navegador no lo vuelva a pedir por 30 días. Cookie httpOnly; aquí su SHA-256.
+ */
+export const trustedDevices = pgTable(
+  "trusted_devices",
+  {
+    id: text("id").primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    label: text("label").notNull(),
+    expiresAt: timestamptz("expires_at").notNull(),
+    createdAt: createdAt(),
+    lastUsedAt: timestamptz("last_used_at"),
+  },
+  (t) => [index("trusted_devices_user_idx").on(t.userId)],
 );
 
 export type MfaRecord = typeof userMfa.$inferSelect;

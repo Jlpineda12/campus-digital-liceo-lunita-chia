@@ -311,7 +311,7 @@ export default async function CursoWorkspacePage({
                                 )}
                                 <div className="min-w-0">
                                   <div className="flex flex-wrap items-center gap-2">
-                                    <p className="truncate text-sm font-bold text-navy">{act.title}</p>
+                                    <p className="line-clamp-2 text-sm font-bold text-navy">{act.title}</p>
                                     {isQuiz && (
                                       <span className="rounded-pill bg-purple-l px-2 py-0.5 text-[0.68rem] font-extrabold text-purple-solid">
                                         Cuestionario

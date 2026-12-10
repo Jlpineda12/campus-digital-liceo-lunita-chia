@@ -126,6 +126,19 @@ export const admissionApplications = pgTable(
     ethnicGroup: text("ethnic_group"),
     disabilityType: text("disability_type"),
     conflictVictim: text("conflict_victim"),
+    // Variables adicionales del Anexo 5A del SIMAT (las completa Secretaría).
+    /** Municipio donde se expidió el documento ("MUNICIPIO, DEPARTAMENTO" de la DIVIPOLA). */
+    docIssuePlace: text("doc_issue_place"),
+    /** 1 desplazado, 2 desvinculado de grupos armados, 3 hijo de desmovilizados. */
+    conflictVictimType: text("conflict_victim_type"),
+    /** Último municipio expulsor (solo desplazamiento). */
+    displacementPlace: text("displacement_place"),
+    /** Código SIMAT del pueblo indígena (ej. 46 Muisca). */
+    indigenousPeopleCode: text("indigenous_people_code"),
+    /** Ajuste manual de repitencia: "S" / "N"; vacío = automático. */
+    simatRepeating: text("simat_repeating"),
+    /** Situación del año anterior: 0 no estudió, 1 aprobó, 2 reprobó; vacío = automático. */
+    simatPrevYearStatus: text("simat_prev_year_status"),
     // Datos del acudiente / responsable financiero
     guardianFirstName: text("guardian_first_name").notNull(),
     guardianLastName: text("guardian_last_name").notNull(),
@@ -313,10 +326,16 @@ export const paymentReports = pgTable(
     reviewedBy: uuid("reviewed_by").references(() => users.id, { onDelete: "set null" }),
     reviewedAt: timestamptz("reviewed_at"),
     billingPaymentId: uuid("billing_payment_id").references(() => billingPayments.id, { onDelete: "set null" }),
+    /**
+     * Pago de varios meses con un solo comprobante: un reporte por cuota, todos
+     * con el mismo lote. Secretaría los verifica o rechaza juntos.
+     */
+    batchId: uuid("batch_id"),
     createdAt: createdAt(),
   },
   (t) => [
     index("payment_reports_status_idx").on(t.status, t.createdAt),
+    index("payment_reports_batch_idx").on(t.batchId),
     index("payment_reports_charge_idx").on(t.chargeId),
     index("payment_reports_reporter_idx").on(t.reportedBy, t.createdAt),
     // La misma referencia bancaria no puede reportarse dos veces para un cobro.
@@ -354,5 +373,29 @@ export const onlinePayments = pgTable(
   (t) => [
     index("online_payments_status_idx").on(t.status, t.createdAt),
     uniqueIndex("online_payments_provider_tx_uq").on(t.providerTxId),
+  ],
+);
+
+/**
+ * Cuotas que cubre un pago en línea. Un pago de varios meses tiene una fila por
+ * mes con lo que le corresponde; `online_payments.charge_id` guarda la primera.
+ */
+export const onlinePaymentItems = pgTable(
+  "online_payment_items",
+  {
+    id: id(),
+    onlinePaymentId: uuid("online_payment_id")
+      .notNull()
+      .references(() => onlinePayments.id, { onDelete: "cascade" }),
+    chargeId: uuid("charge_id")
+      .notNull()
+      .references(() => billingCharges.id, { onDelete: "cascade" }),
+    amountCop: integer("amount_cop").notNull(),
+    position: smallint("position").notNull(),
+  },
+  (t) => [
+    uniqueIndex("online_payment_items_payment_charge_uq").on(t.onlinePaymentId, t.chargeId),
+    index("online_payment_items_charge_idx").on(t.chargeId),
+    check("online_payment_items_amount_chk", sql`${t.amountCop} > 0`),
   ],
 );

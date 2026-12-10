@@ -34,14 +34,11 @@ export function NotificationsBell({ alerts }: { alerts: ShellAlert[] }) {
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
         aria-haspopup="dialog"
-        aria-label={
-          totalCount > 0
-            ? `Novedades y pendientes (${totalCount})`
-            : "Novedades y pendientes (al día)"
-        }
         className="relative grid size-10 place-items-center rounded-control border border-line-2 bg-white text-navy transition-colors hover:border-sky-solid hover:bg-cloud"
       >
         <Bell className="size-4.5" aria-hidden />
+        {/* Nombre por contenido: incluye el número visible (WCAG 2.5.3, la etiqueta contiene el texto visible). */}
+        <span className="sr-only">{totalCount > 0 ? "Novedades y pendientes:" : "Novedades y pendientes (al día)"}</span>
         {totalCount > 0 && (
           <span className="absolute -top-1.5 -right-1.5 grid min-w-5 place-items-center rounded-pill bg-orange-solid px-1 py-0.5 text-[0.65rem] leading-none font-black text-white tabular-nums ring-2 ring-white">
             {totalCount > 99 ? "99+" : totalCount}
@@ -53,7 +50,7 @@ export function NotificationsBell({ alerts }: { alerts: ShellAlert[] }) {
         <section
           role="dialog"
           aria-label="Centro de pendientes"
-          className="card absolute right-0 z-50 mt-2 w-80 max-w-[calc(100vw-2rem)] bg-white p-0 shadow-xl"
+          className="card absolute right-0 z-50 mt-2 w-80 max-w-[calc(100vw-2rem)] bg-white p-0 shadow-xl max-sm:fixed max-sm:inset-x-4 max-sm:top-[4.5rem] max-sm:mt-0 max-sm:w-auto max-sm:max-w-none"
         >
           <div className="flex items-center justify-between border-b border-line px-4 py-3">
             <h2 className="text-sm font-extrabold text-navy">Pendientes y novedades</h2>

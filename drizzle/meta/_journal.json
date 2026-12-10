@@ -127,6 +127,34 @@
       "when": 1796752673056,
       "tag": "0017_quiz_question_timer",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796783721183,
+      "tag": "0018_simat_anexo5a",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796786621883,
+      "tag": "0019_multi_month_payments",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796788921175,
+      "tag": "0020_passkeys_trusted_devices",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796789068785,
+      "tag": "0021_verification_purpose",
+      "breakpoints": true
     }
   ]
 }

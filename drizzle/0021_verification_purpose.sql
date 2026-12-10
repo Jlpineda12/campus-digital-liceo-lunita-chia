@@ -1,0 +1,1 @@
+ALTER TABLE "mfa_login_challenges" ADD COLUMN "purpose" text DEFAULT 'login' NOT NULL;

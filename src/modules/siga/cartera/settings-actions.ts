@@ -5,13 +5,12 @@ import { refresh } from "next/cache";
 import { z } from "zod";
 import { db } from "@/db";
 import { paymentSettings } from "@/db/schema";
-import { checkThrottle, recordAudit } from "@/modules/core/audit/service";
+import { recordAudit } from "@/modules/core/audit/service";
 import { requireSession } from "@/modules/core/auth/guards";
-import { getMfaState, verifyUserMfa } from "@/modules/core/auth/mfa";
+import { confirmationPending } from "@/modules/core/auth/second-factor";
 import { can } from "@/modules/core/auth/permissions";
 import { formText } from "@/modules/core/auth/schemas";
 import { getRequestMeta } from "@/modules/core/auth/session";
-import { MFA_POLICY } from "@/modules/core/security/throttle";
 import { sanitizeAulaText } from "@/modules/aula/sanitize";
 import { BRE_B_KEY_TYPES, normalizeBreBKey, validateBreBKey } from "./payment-methods";
 
@@ -69,17 +68,11 @@ export async function savePaymentSettingsAction(
     return { status: "error", message: parsed.error.issues[0]?.message ?? "Revisa los datos." };
   }
   // Re-autenticación (step-up): cambiar la cuenta donde consignan las familias
-  // exige el código actual del autenticador, aunque la sesión ya esté abierta.
-  // Así un computador desatendido o una sesión robada no basta para desviar pagos.
-  if ((await getMfaState(actor.id)).enabled) {
-    const { ip } = await getRequestMeta();
-    const throttle = await checkThrottle({ action: "MFA_LOGIN_FAILED", entityType: "mfa", entityId: actor.id, ip, policy: MFA_POLICY });
-    if (throttle.blocked) return { status: "error", message: "Demasiados códigos incorrectos. Espera 15 minutos." };
-    const check = await verifyUserMfa(actor.id, formText(formData, "mfaCode") ?? "");
-    if (!check.ok) {
-      await recordAudit({ actorUserId: actor.id, action: "MFA_LOGIN_FAILED", entityType: "mfa", entityId: actor.id, after: { where: "medios-de-pago" }, ipAddress: ip });
-      return { status: "error", message: "Escribe el código actual de tu autenticador para guardar los medios de pago." };
-    }
+  // exige haber confirmado la identidad hace menos de 10 minutos (huella / Face ID
+  // o código al correo), aunque la sesión ya esté abierta. Así un computador
+  // desatendido o una sesión robada no bastan para desviar pagos.
+  if (await confirmationPending(actor)) {
+    return { status: "error", message: "Por seguridad, primero confirma que eres tú (arriba) y vuelve a guardar." };
   }
   const input = parsed.data;
 

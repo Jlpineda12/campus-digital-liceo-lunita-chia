@@ -33,11 +33,12 @@ import { PAYMENT_STAGE_META, type PaymentStage } from "@/modules/matriculas/paym
 import { recordPaymentAction, type CarteraActionState } from "@/modules/siga/cartera/actions";
 import { BILLING_MONTH_COLUMNS, sanitizeExcelCell } from "@/modules/siga/cartera/calculator";
 import type { ChargeReportRow } from "@/modules/siga/cartera/collection-queries";
+import { stableDateTimeFormat } from "@/components/ui/stable-date-format";
 
 type Tab = "verify" | "all" | "plan" | "control";
 
-const dateFmt = new Intl.DateTimeFormat("es-CO", { day: "numeric", month: "short", timeZone: "America/Bogota" });
-const dateTimeFmt = new Intl.DateTimeFormat("es-CO", {
+const dateFmt = stableDateTimeFormat("es-CO", { day: "numeric", month: "short", timeZone: "America/Bogota" });
+const dateTimeFmt = stableDateTimeFormat("es-CO", {
   day: "numeric",
   month: "short",
   hour: "numeric",
