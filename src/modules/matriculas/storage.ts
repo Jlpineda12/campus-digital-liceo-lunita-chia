@@ -2,7 +2,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { detectAllowedMagicBytes } from "@/modules/aula/magic-bytes";
+import { detectAllowedMagicBytes, IMAGE_MIMES } from "@/modules/aula/magic-bytes";
 
 /**
  * Almacenamiento privado para los 8 documentos de admisión y soportes de pago
@@ -10,6 +10,10 @@ import { detectAllowedMagicBytes } from "@/modules/aula/magic-bytes";
  */
 
 export const MAX_ADMISSION_FILE_BYTES = 5 * 1024 * 1024; // 5 MB
+
+/** Los comprobantes de pago son siempre una foto o captura (Secretaría los revisa de un vistazo). */
+export const RECEIPT_IMAGE_ONLY_MESSAGE =
+  "El comprobante debe ser una imagen: foto o captura de pantalla en JPG, PNG o WebP (máx. 5 MB).";
 const ADMISSION_KEY_RE = /^admissions\/[0-9a-f-]{36}\.(pdf|png|jpg|webp)$/i;
 
 /** Solo PDF e imágenes: el detector compartido también reconoce audio y Office, que aquí no se aceptan. */
@@ -51,6 +55,7 @@ function resolveAdmissionFilePath(storageKey: string): string {
 
 export async function savePrivateAdmissionFile(
   file: File,
+  { imagesOnly = false }: { imagesOnly?: boolean } = {},
 ): Promise<{ ok: true; storageKey: string; sizeBytes: number; originalName: string } | { ok: false; message: string }> {
   if (file.size <= 0) return { ok: false, message: "El archivo está vacío." };
   if (file.size > MAX_ADMISSION_FILE_BYTES) {
@@ -60,7 +65,10 @@ export async function savePrivateAdmissionFile(
   const buffer = Buffer.from(await file.arrayBuffer());
   const detected = detectAllowedMagicBytes(buffer);
   if (!detected || !(detected in EXT_BY_MIME)) {
-    return { ok: false, message: "Solo se admiten documentos PDF o imágenes reales (PNG, JPG, WebP)." };
+    return { ok: false, message: imagesOnly ? RECEIPT_IMAGE_ONLY_MESSAGE : "Solo se admiten documentos PDF o imágenes reales (PNG, JPG, WebP)." };
+  }
+  if (imagesOnly && !(IMAGE_MIMES as readonly string[]).includes(detected)) {
+    return { ok: false, message: RECEIPT_IMAGE_ONLY_MESSAGE };
   }
 
   const ext = EXT_BY_MIME[detected as AdmissionMime];

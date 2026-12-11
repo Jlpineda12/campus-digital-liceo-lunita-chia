@@ -226,8 +226,13 @@ export function PublicPayPortal({ options, today }: { options: FamilyPaymentOpti
     return () => clearTimeout(t);
   }, [cooldown]);
 
+  const statementRef = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     if (access.status === "code-sent") codeRef.current?.focus();
+    if (access.status === "verified") {
+      statementRef.current?.focus({ preventScroll: true });
+      statementRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
   }, [access.status, access.challengeId]);
 
   const step: 0 | 1 | 2 = access.status === "verified" ? 2 : access.status === "code-sent" ? 1 : 0;
@@ -307,14 +312,16 @@ export function PublicPayPortal({ options, today }: { options: FamilyPaymentOpti
             <div>
               <p className="text-xs font-bold tracking-wide text-cobalt uppercase">Pagos en línea</p>
               <h2 id={`${id}-title`} className="text-xl font-black text-navy sm:text-2xl">
-                Matrícula y pensiones
+                Pensiones y cobros del año
               </h2>
               <p className="mt-1 max-w-2xl text-sm text-ink-2">
-                Sin usuario ni contraseña. Paga por PSE desde tu banco o reporta tu pago por Bre-B, Nequi o transferencia.
+                {step === 2
+                  ? "Identidad verificada. Elige abajo la cuota que vas a pagar."
+                  : "Sin usuario ni contraseña. Paga por PSE desde tu banco o por Bre-B, Nequi o transferencia y lo reportas aquí."}
               </p>
             </div>
           </div>
-          <AcceptedMethods options={options} />
+          {step < 2 && <AcceptedMethods options={options} />}
         </header>
 
         <Stepper current={step} />
@@ -343,7 +350,7 @@ export function PublicPayPortal({ options, today }: { options: FamilyPaymentOpti
                   inputMode="numeric"
                   autoComplete="off"
                   maxLength={20}
-                  placeholder="Tarjeta de identidad o registro civil"
+                  placeholder="T.I. o registro civil"
                   className="input mt-1 min-h-12 text-base tabular"
                 />
               </div>
@@ -358,7 +365,7 @@ export function PublicPayPortal({ options, today }: { options: FamilyPaymentOpti
                   inputMode="numeric"
                   autoComplete="off"
                   maxLength={20}
-                  placeholder="Cédula registrada en la matrícula"
+                  placeholder="Cédula del acudiente"
                   className="input mt-1 min-h-12 text-base tabular"
                 />
               </div>
@@ -435,7 +442,8 @@ export function PublicPayPortal({ options, today }: { options: FamilyPaymentOpti
           </form>
         )}
 
-        <TrustRow />
+        {/* Ya verificada, la familia no necesita volver a leer esto: el estado de cuenta sube. */}
+        {step < 2 && <TrustRow />}
       </div>
 
       {step === 2 && statement && (
@@ -448,7 +456,9 @@ export function PublicPayPortal({ options, today }: { options: FamilyPaymentOpti
                 </span>
                 <div>
                   <p className="text-xs font-bold text-muted uppercase">Estado de cuenta</p>
-                  <p className="text-lg font-black text-navy">{statement.studentLabel}</p>
+                  <h3 ref={statementRef} tabIndex={-1} className="scroll-mt-4 text-lg font-black text-navy outline-none">
+                    {statement.studentLabel}
+                  </h3>
                 </div>
               </div>
               {access.expiresAt && <SessionTimer expiresAt={access.expiresAt} onExpire={onExpire} />}
@@ -462,10 +472,10 @@ export function PublicPayPortal({ options, today }: { options: FamilyPaymentOpti
             ) : (
               statement.years.map((year) => (
                 <div key={year.year} className="grid gap-2">
-                  <h3 className="text-sm font-extrabold text-navy">
+                  <h4 className="text-sm font-extrabold text-navy">
                     Año {year.year} · {year.groupName}
                     {year.gradeName !== year.groupName ? ` (${year.gradeName})` : ""}
-                  </h3>
+                  </h4>
                   {(() => {
                     const open = year.charges.filter((c) => c.pendingCop > 0);
                     const paid = year.charges.filter((c) => c.pendingCop <= 0);

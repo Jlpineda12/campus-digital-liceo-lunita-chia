@@ -138,7 +138,7 @@ export function ProfileMenu({ user }: { user: CampusShellData["user"] }) {
             {user.role === "STUDENT" && (
               // La cuenta del estudiante no muestra montos: los pagos se hacen en el portal público.
               <a
-                href="/matriculas?seccion=pagos#tareas"
+                href="/pagos"
                 role="menuitem"
                 className="flex w-full items-center gap-2.5 rounded-control px-3 py-2 text-left text-sm font-semibold text-navy no-underline transition-colors hover:bg-cloud"
               >

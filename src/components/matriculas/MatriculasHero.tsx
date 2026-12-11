@@ -1,4 +1,4 @@
-import { ArrowLeft, CalendarClock, FileSearch, LaptopMinimal, ShieldCheck, Wallet } from "lucide-react";
+import { ArrowLeft, CalendarClock, FileSearch, KeyRound, LaptopMinimal, ShieldCheck, Sparkles, Wallet } from "lucide-react";
 import Link from "next/link";
 import type { CSSProperties, ReactNode } from "react";
 import { LunitaCharacter } from "@/components/brand/LunitaCharacter";
@@ -43,18 +43,39 @@ const STEP_ICONS: Record<number, ReactNode> = {
 };
 
 const STEPS = [
-  { n: 1, title: "Solicitud", hint: "Formulario de 10 minutos", tone: "t-orange" },
-  { n: 2, title: "Documentos", hint: "Con tu código de radicado", tone: "t-sky" },
-  { n: 3, title: "Pago", hint: "PSE, Nequi, Bre-B…", tone: "t-green" },
-  { n: 4, title: "¡Cupo confirmado!", hint: "Secretaría revisa y te avisa", tone: "t-purple" },
+  { n: 1, icon: 1, title: "Solicitud", hint: "Formulario de 10 minutos", tone: "t-orange" },
+  { n: 2, icon: 2, title: "Documentos", hint: "Con tu código de radicado", tone: "t-sky" },
+  { n: 3, icon: 3, title: "Pago", hint: "PSE, Nequi, Bre-B…", tone: "t-green" },
+  { n: 4, icon: 4, title: "¡Cupo confirmado!", hint: "Secretaría revisa y te avisa", tone: "t-purple" },
+];
+
+/** Ruta de `/pagos`: los mismos 3 pasos que el portal muestra abajo. */
+const PAY_STEPS = [
+  { n: 1, icon: 1, title: "Identifícate", hint: "Documento del estudiante y del acudiente", tone: "t-orange" },
+  { n: 2, icon: 2, title: "Código al correo", hint: "Llega al correo del acudiente", tone: "t-sky" },
+  { n: 3, icon: 3, title: "Paga y listo", hint: "PSE, Bre-B, Nequi o transferencia", tone: "t-green" },
 ];
 
 /**
  * Cabecera de `/matriculas` con el estilo del sitio web (Admisiones): fondo
  * pastel, Lunita en su portal, ruta animada de 4 pasos y ola punteada con estrella.
+ *
+ * `variant="pagos"` es la cabecera de `/pagos` (pensiones de estudiantes
+ * matriculados): mismo estilo, mensaje propio y ruta de 3 pasos, para que la
+ * familia que viene a pagar no aterrice en el discurso de admisiones.
  */
-export function MatriculasHero({ today, hasSession }: { today: string; hasSession: boolean }) {
+export function MatriculasHero({
+  today,
+  hasSession,
+  variant = "matriculas",
+}: {
+  today: string;
+  hasSession: boolean;
+  variant?: "matriculas" | "pagos";
+}) {
   const daysLeft = daysUntil(today);
+  const pay = variant === "pagos";
+  const steps = pay ? PAY_STEPS : STEPS;
 
   return (
     <div className="mhero">
@@ -99,6 +120,39 @@ export function MatriculasHero({ today, hasSession }: { today: string; hasSessio
       </header>
 
       <div className="mhero__main">
+        {pay ? (
+          <div className="mhero__copy">
+            <p className="mhero__kicker">
+              <span className="moon" aria-hidden /> Pensiones y pagos
+            </p>
+            <h1 className="mhero__title">
+              Paga la pensión <span>en 3 pasos</span>
+            </h1>
+            <p className="mhero__lead">
+              Sin usuario ni contraseña: escribe los documentos, confirma el código que llega al correo del acudiente y
+              paga la cuota que elijas.
+            </p>
+            <ul className="mhero__chips">
+              <li className="mhero__chip">
+                <KeyRound aria-hidden /> Sin contraseña
+              </li>
+              <li className="mhero__chip">
+                <Sparkles aria-hidden /> Paga uno o varios meses
+              </li>
+              <li className="mhero__chip">
+                <ShieldCheck aria-hidden /> Datos protegidos (Ley 1581)
+              </li>
+            </ul>
+            <nav aria-label="Atajos" className="mt-5 flex flex-wrap gap-2.5">
+              <a href="#pagar" className={pillButtonClass({ variant: "navy", size: "sm" })}>
+                <Wallet className="size-4" aria-hidden /> Empezar a pagar
+              </a>
+              <Link href="/matriculas?seccion=expediente#tareas" className={pillButtonClass({ variant: "outline", size: "sm" })}>
+                <FileSearch className="size-4" aria-hidden /> ¿Estudiante nuevo? Paga la matrícula aquí
+              </Link>
+            </nav>
+          </div>
+        ) : (
         <div className="mhero__copy">
           <p className="mhero__kicker">
             <span className="moon" aria-hidden /> Matrícula 2027
@@ -126,7 +180,7 @@ export function MatriculasHero({ today, hasSession }: { today: string; hasSessio
           </ul>
           {/* Atajos: las familias que ya estudian aquí van directo, sin bajar por toda la página. */}
           <nav aria-label="Atajos" className="mt-5 flex flex-wrap gap-2.5">
-            <Link href="/matriculas?seccion=pagos#tareas" className={pillButtonClass({ variant: "navy", size: "sm" })}>
+            <Link href="/pagos" className={pillButtonClass({ variant: "navy", size: "sm" })}>
               <Wallet className="size-4" aria-hidden /> Pagar pensiones
             </Link>
             <Link href="/matriculas?seccion=expediente#tareas" className={pillButtonClass({ variant: "outline", size: "sm" })}>
@@ -134,6 +188,7 @@ export function MatriculasHero({ today, hasSession }: { today: string; hasSessio
             </Link>
           </nav>
         </div>
+        )}
 
         <div className="mhero__portal" aria-hidden>
           <span className="mhero__ring" />
@@ -141,13 +196,16 @@ export function MatriculasHero({ today, hasSession }: { today: string; hasSessio
         </div>
       </div>
 
-      <ol className="mhero__route" aria-label="Etapas del proceso de matrícula">
+      <ol
+        className={`mhero__route${pay ? " mhero__route--3" : ""}`}
+        aria-label={pay ? "Pasos para pagar la pensión" : "Etapas del proceso de matrícula"}
+      >
         <li className="mhero__comet" aria-hidden />
-        {STEPS.map((s) => (
+        {steps.map((s) => (
           <li key={s.n} className={`mhero__step ${s.tone}`} style={{ "--i": s.n } as CSSProperties}>
             <span className="mhero__node">
               <svg viewBox="0 0 48 48" width="30" height="30" aria-hidden>
-                {STEP_ICONS[s.n]}
+                {STEP_ICONS[s.icon]}
               </svg>
               <span className="mhero__num">{s.n}</span>
             </span>

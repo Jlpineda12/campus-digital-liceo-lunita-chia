@@ -404,3 +404,24 @@
     animation: none !important;
   }
 }
+
+/* Variante /pagos: 3 pasos. En el celular se oculta la ruta (el portal de
+   abajo ya muestra los mismos pasos) para que el formulario quede más arriba. */
+.mhero__route--3 {
+  display: none;
+}
+@media (width >= 48rem) {
+  .mhero__route--3 {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  /* La línea une el centro del primer y del último paso (1/6 de cada lado). */
+  .mhero__route--3::before {
+    left: calc(16.666% + 1rem);
+    right: calc(16.666% + 1rem);
+  }
+  /* El cometa está calculado para 4 pasos. */
+  .mhero__route--3 .mhero__comet {
+    display: none;
+  }
+}

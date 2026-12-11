@@ -8,7 +8,6 @@ import {
   CreditCard,
   FileCheck2,
   FileText,
-  Info,
   Printer,
   Search,
   ShieldCheck,
@@ -18,12 +17,13 @@ import {
   X,
 } from "lucide-react";
 import { useActionState, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import Link from "next/link";
 import { AdmissionApplyWizard } from "@/components/matriculas/AdmissionApplyWizard";
 import { Chip } from "@/components/ui/Chip";
 import { pillButtonClass } from "@/components/ui/PillButton";
 import { emitToast } from "@/components/ui/ToastViewport";
 import { AdmissionPayOptions } from "@/components/pagos/AdmissionPayOptions";
-import { PublicPayPortal } from "@/components/pagos/PublicPayPortal";
+import { ReceiptFileField } from "@/components/pagos/ReceiptFileField";
 import { PAYMENT_CHANNELS } from "@/modules/pagos/channels";
 import type { FamilyPaymentOptions } from "@/modules/siga/cartera/payment-methods";
 import type { Tone } from "@/modules/core/auth/roles";
@@ -231,7 +231,7 @@ export function PublicAdmissionsPortal({
   /** Medios de pago publicados por Tesorería (llave Bre-B, Nequi, cuenta, PSE). */
   paymentOptions: FamilyPaymentOptions;
   /** `?seccion=pagos` abre el pago; `?seccion=expediente` (o `?radicado=`) la consulta. */
-  initialMode?: "pay" | "track";
+  initialMode?: "track";
 }) {
   const [mode, setMode] = useState<"apply" | "track" | "pay">(
     initialMode ?? (lookedUpApp ? "track" : "apply"),
@@ -397,7 +397,7 @@ export function PublicAdmissionsPortal({
       key: "pay" as const,
       icon: Wallet,
       title: "Pagar pensiones",
-      hint: "Estudiantes que ya están matriculados.",
+      hint: "Estudiantes que ya estudian aquí. Abre su propia página.",
     },
   ];
 
@@ -411,16 +411,8 @@ export function PublicAdmissionsPortal({
         <div className="grid gap-2 sm:grid-cols-3">
           {modes.map(({ key, icon: Icon, title, hint }) => {
             const active = mode === key;
-            return (
-              <button
-                key={key}
-                type="button"
-                onClick={() => setMode(key)}
-                aria-pressed={active}
-                className={`flex items-start gap-3 rounded-xl border-2 p-3 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cobalt ${
-                  active ? "border-cobalt bg-cobalt text-white" : "border-line bg-white text-navy hover:border-cobalt/40 hover:bg-cloud"
-                }`}
-              >
+            const inner = (
+              <>
                 <span
                   className={`grid size-9 shrink-0 place-items-center rounded-lg ${active ? "bg-white/15" : "bg-cloud text-cobalt"}`}
                 >
@@ -432,6 +424,31 @@ export function PublicAdmissionsPortal({
                     {hint}
                   </span>
                 </span>
+              </>
+            );
+            // Las pensiones tienen su propia página (/pagos), separada de admisiones.
+            if (key === "pay") {
+              return (
+                <Link
+                  key={key}
+                  href="/pagos"
+                  className="flex items-start gap-3 rounded-xl border-2 border-line bg-white p-3 text-left text-navy no-underline transition-colors hover:border-cobalt/40 hover:bg-cloud focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cobalt"
+                >
+                  {inner}
+                </Link>
+              );
+            }
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setMode(key)}
+                aria-pressed={active}
+                className={`flex items-start gap-3 rounded-xl border-2 p-3 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cobalt ${
+                  active ? "border-cobalt bg-cobalt text-white" : "border-line bg-white text-navy hover:border-cobalt/40 hover:bg-cloud"
+                }`}
+              >
+                {inner}
               </button>
             );
           })}
@@ -522,27 +539,6 @@ export function PublicAdmissionsPortal({
             </form>
           </div>
         </section>
-      )}
-
-      {mode === "pay" && (
-        <div className="grid gap-3">
-          <p className="flex items-start gap-2 rounded-xl border border-cobalt/25 bg-cloud/60 px-4 py-3 text-sm text-ink-2">
-            <Info className="mt-0.5 size-4 shrink-0 text-cobalt" aria-hidden />
-            <span>
-              Esta opción es para <strong className="text-navy">estudiantes que ya están matriculados</strong>. Si estás
-              en proceso de admisión, paga la matrícula desde{" "}
-              <button
-                type="button"
-                onClick={() => setMode("track")}
-                className="font-bold text-cobalt underline underline-offset-2 hover:text-navy"
-              >
-                Continuar mi proceso
-              </button>
-              .
-            </span>
-          </p>
-          <PublicPayPortal options={paymentOptions} today={today} />
-        </div>
       )}
 
       {/* El formulario sigue montado al cambiar de opción: la familia no pierde lo que escribió. */}
@@ -829,9 +825,16 @@ export function PublicAdmissionsPortal({
 
                       <form action={payAction} className="grid gap-4 rounded-2xl border border-line bg-white p-5 shadow-xs sm:p-6">
                         <div className="border-b border-line pb-3">
-                          <h4 className="text-base font-extrabold text-navy">¿Pagaste por Nequi, Bre-B o transferencia?</h4>
+                          <h4 className="flex items-center gap-2 text-base font-extrabold text-navy">
+                            <span className="grid size-6 place-items-center rounded-full bg-navy text-xs font-black text-white" aria-hidden>
+                              2
+                            </span>
+                            <span className="sr-only">Paso 2: </span>
+                            ¿Pagaste por Nequi, Bre-B o transferencia? Repórtalo
+                          </h4>
                           <p className="mt-0.5 text-xs text-muted">
-                            Reporta aquí la referencia para que Secretaría lo verifique. Los pagos por PSE no se reportan.
+                            Secretaría lo verifica y te confirma el cupo. Si pagaste por PSE no tienes que reportar nada: se
+                            confirma solo.
                           </p>
                         </div>
 
@@ -867,18 +870,7 @@ export function PublicAdmissionsPortal({
                               Aparece en el comprobante de tu banco o app.
                             </p>
                           </div>
-                          <div>
-                            <label htmlFor={`${id}-rec`} className="field-label">
-                              Comprobante <span className="font-semibold text-muted normal-case">(opcional)</span>
-                            </label>
-                            <input
-                              id={`${id}-rec`}
-                              name="receipt"
-                              type="file"
-                              accept=".pdf,.png,.jpg,.jpeg,.webp"
-                              className="mt-2 block w-full min-w-0 text-sm text-ink-2 file:mr-3 file:min-h-10 file:cursor-pointer file:rounded-control file:border file:border-line-2 file:bg-cloud file:px-4 file:py-2 file:text-sm file:font-bold file:text-cobalt"
-                            />
-                          </div>
+                          <ReceiptFileField id={`${id}-rec`} label="Comprobante" required={!app.hasPaymentReceipt} />
                         </div>
 
                         {payState.message && (

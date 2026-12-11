@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRight, CalendarRange, Check, Copy, KeyRound, Landmark, Loader2, Lock, MessageCircle, Smartphone, Upload, X } from "lucide-react";
+import { ArrowRight, CalendarRange, Check, Copy, KeyRound, Landmark, Loader2, Lock, MessageCircle, Smartphone, X } from "lucide-react";
 import { useActionState, useEffect, useId, useState } from "react";
 import { Chip } from "@/components/ui/Chip";
 import { pillButtonClass } from "@/components/ui/PillButton";
@@ -11,6 +11,7 @@ import type { FamilyChargeReport } from "@/modules/siga/cartera/collection-queri
 import { startChargeCheckoutAction, type CheckoutState } from "@/modules/siga/cartera/online-actions";
 import { monthsLabel } from "@/modules/siga/cartera/multi-month-rules";
 import { BRE_B_KEY_LABELS, type BreBKeyType, type FamilyPaymentOptions } from "@/modules/siga/cartera/payment-methods";
+import { ReceiptFileField } from "./ReceiptFileField";
 import { reportChargePaymentAction, type ReportActionState } from "@/modules/siga/cartera/report-actions";
 
 type Method = "pse" | "breb" | "nequi" | "bank";
@@ -41,9 +42,23 @@ function ChargeIdFields({ ids }: { ids: string[] }) {
   );
 }
 
-/** Campo de archivo con botón propio: se ve igual en iOS, Android, Windows y macOS. */
-const FILE_INPUT_CLASS =
-  "block w-full min-w-0 text-sm text-ink-2 file:mr-3 file:min-h-10 file:cursor-pointer file:rounded-control file:border file:border-line-2 file:bg-cloud file:px-4 file:py-2 file:text-sm file:font-bold file:text-cobalt";
+/** Encabezado de paso numerado (pagar → reportar) para los medios manuales. */
+function PayStep({ n, title, hint }: { n: 1 | 2; title: string; hint?: string }) {
+  return (
+    <div className="flex items-start gap-2.5">
+      <span className="grid size-6 shrink-0 place-items-center rounded-full bg-navy text-xs font-black text-white" aria-hidden>
+        {n}
+      </span>
+      <div>
+        <p className="text-sm font-extrabold text-navy">
+          <span className="sr-only">Paso {n}: </span>
+          {title}
+        </p>
+        {hint && <p className="text-xs text-ink-2">{hint}</p>}
+      </div>
+    </div>
+  );
+}
 
 const REPORT_STATUS = {
   PENDING: { label: "En verificación", tone: "orange" },
@@ -183,7 +198,10 @@ export function FamilyPayPanel({
     ...(options.nequi ? [{ key: "nequi" as const, label: "Nequi", icon: Smartphone }] : []),
     ...(options.bank ? [{ key: "bank" as const, label: "Transferencia", icon: Landmark }] : []),
   ];
-  const [method, setMethod] = useState<Method | null>(methods[0]?.key ?? null);
+  // Abre en un medio que funcione hoy: PSE solo si la pasarela está activa; si no, el primer medio manual.
+  const [method, setMethod] = useState<Method | null>(
+    options.pse ? "pse" : (methods.find((m) => m.key !== "pse")?.key ?? methods[0]?.key ?? null),
+  );
   const [checkout, startCheckout, starting] = useActionState<CheckoutState, FormData>(checkoutAction, {
     status: "idle",
   });
@@ -309,6 +327,15 @@ export function FamilyPayPanel({
                 }`}
               >
                 {m.icon ? <m.icon className="size-3.5" aria-hidden /> : <PseMark size="sm" />} {m.label}
+                {m.key === "pse" && !options.pse && (
+                  <span
+                    className={`rounded-pill px-1.5 py-0.5 text-[0.65rem] font-extrabold uppercase ${
+                      method === m.key ? "bg-white/20 text-white" : "bg-bg-2 text-muted"
+                    }`}
+                  >
+                    Pronto
+                  </span>
+                )}
               </button>
             ))}
           </div>
@@ -383,6 +410,9 @@ export function FamilyPayPanel({
                 )}
               </div>
             ))}
+          {method && method !== "pse" && (
+            <PayStep n={1} title={`Paga ${formatCop(totalCop)} desde tu app o banco`} />
+          )}
           {method === "breb" && options.breB && (
             <div className="grid gap-2">
               <p className="text-sm text-ink-2">
@@ -418,10 +448,8 @@ export function FamilyPayPanel({
               )}
               {options.instructions && <p className="text-xs text-ink-2">{options.instructions}</p>}
 
+              <PayStep n={2} title="Cuando pagues, repórtalo aquí" hint="Secretaría lo verifica y la cuota aparece como pagada en este estado de cuenta." />
               <form action={sendReport} className="grid gap-3 rounded-control border border-line bg-white p-3">
-                <p className="flex items-center gap-1.5 text-sm font-extrabold text-navy">
-                  <Upload className="size-4 text-cobalt" aria-hidden /> ¿Ya pagaste? Repórtalo aquí
-                </p>
                 <ChargeIdFields ids={chosen.map((m) => m.id)} />
                 <input type="hidden" name="channel" value={defaultChannel} />
                 {hiddenFields && <HiddenFields fields={hiddenFields} />}
@@ -454,10 +482,7 @@ export function FamilyPayPanel({
                     <input id={`${id}-date`} name="paidOn" type="date" required max={today} defaultValue={today} className="input min-h-10 text-sm" />
                   </label>
                 </div>
-                <label className="grid gap-1 text-xs font-bold text-muted" htmlFor={`${id}-file`}>
-                  Comprobante (captura o PDF, máx. 5 MB)
-                  <input id={`${id}-file`} name="receipt" type="file" required accept="image/png,image/jpeg,image/webp,application/pdf" className={FILE_INPUT_CLASS} />
-                </label>
+                <ReceiptFileField id={`${id}-file`} label="Comprobante" required />
                 <div>
                   <button type="submit" disabled={reporting || report.status === "success"} className={pillButtonClass({ variant: "navy", size: "sm" })}>
                     {reporting ? "Enviando…" : report.status === "success" ? "Reporte enviado" : "Enviar reporte"}

@@ -59,7 +59,11 @@ export function AdmissionPayOptions({
     <section className="grid gap-4 rounded-2xl border border-line bg-white p-6 shadow-xs">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
         <h3 className="flex items-center gap-2 text-base font-extrabold text-navy">
-          <CreditCard className="size-4 text-cobalt" aria-hidden /> Paga tu matrícula · {formatCop(amountCop)}
+          <span className="grid size-6 place-items-center rounded-full bg-navy text-xs font-black text-white" aria-hidden>
+            1
+          </span>
+          <span className="sr-only">Paso 1: </span>
+          Paga tu matrícula · {formatCop(amountCop)}
         </h3>
         <span className="text-xs text-muted">Referencia: <strong className="font-mono text-navy">{trackingCode}</strong></span>
       </div>
@@ -81,7 +85,8 @@ export function AdmissionPayOptions({
       {hasManual && (
         <div className="grid gap-3">
           <p className="text-sm text-ink-2">
-            O transfiere y luego reporta el comprobante abajo. Escribe <strong>{trackingCode}</strong> en la descripción.
+            {options.pse ? "O transfiere" : "Transfiere"} desde tu app o banco y luego repórtalo en el paso 2. Escribe{" "}
+            <strong>{trackingCode}</strong> en la descripción.
           </p>
           <div className="grid gap-2 sm:grid-cols-2">
             {options.breB && (

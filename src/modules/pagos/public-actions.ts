@@ -356,12 +356,12 @@ export async function reportPublicChargePaymentAction(
 
   const file = formData.get("receipt");
   if (!(file instanceof File) || file.size === 0) {
-    return { status: "error", message: "Adjunta el comprobante (captura o PDF) para poder verificar el pago." };
+    return { status: "error", message: "Adjunta la foto o captura del comprobante para poder verificar el pago." };
   }
   // Límite de subidas al almacenamiento privado (por estudiante e IP): nadie llena el disco.
   const uploadKey = `pago-${family.studentId}`;
   if (!(await guardPublicUpload(uploadKey, ip))) return { status: "error", message: PUBLIC_UPLOAD_BLOCKED_MESSAGE };
-  const stored = await savePrivateAdmissionFile(file);
+  const stored = await savePrivateAdmissionFile(file, { imagesOnly: true });
   if (!stored.ok) return { status: "error", message: stored.message };
   await recordPublicUpload(uploadKey, ip, { kind: "pago", sizeBytes: file.size });
 

@@ -618,11 +618,15 @@ export async function uploadAdmissionPaymentAction(
 
   let receiptKey = app.paymentReceiptKey;
   const rawFile = formData.get("receipt");
-  if (rawFile instanceof File && rawFile.size > 0) {
+  const hasNewFile = rawFile instanceof File && rawFile.size > 0;
+  if (!hasNewFile && !receiptKey) {
+    return { status: "error", message: "Adjunta la foto o captura del comprobante para que Secretaría pueda verificar el pago." };
+  }
+  if (hasNewFile) {
     if (!(await guardPublicUpload(app.id, reportIp))) {
       return { status: "error", message: PUBLIC_UPLOAD_BLOCKED_MESSAGE };
     }
-    const stored = await savePrivateAdmissionFile(rawFile);
+    const stored = await savePrivateAdmissionFile(rawFile, { imagesOnly: true });
     if (!stored.ok) return { status: "error", message: stored.message };
     receiptKey = stored.storageKey;
     await recordPublicUpload(app.id, reportIp, { kind: "pago", sizeBytes: stored.sizeBytes });

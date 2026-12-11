@@ -23,7 +23,8 @@ const RADICADO_RE = /^[A-Z0-9-]{4,40}$/;
  * Ruta pública estable del contrato con el sitio Astro (REGLAS.md §1.3).
  * Diseño editorial amplio (`max-w-6xl`) con cabecera cósmica Lunita y lienzo luminoso.
  *
- * Parámetros admitidos: `?seccion=pagos|expediente` y `?radicado=` (solo para
+ * Parámetros admitidos: `?seccion=expediente`, `?seccion=pagos` (redirige a
+ * `/pagos`) y `?radicado=` (solo para
  * precargar el código). Los documentos de identidad nunca van en la URL: el
  * expediente se abre por POST y queda en una cookie httpOnly firmada.
  */
@@ -46,6 +47,8 @@ export default async function MatriculasPage({ searchParams }: { searchParams: S
   }
 
   const seccion = single(sp.seccion);
+  // El pago de pensiones tiene su propia página; el enlace del sitio web sigue funcionando.
+  if (seccion === "pagos") redirect("/pagos");
 
   return (
     <div data-stage="institucional" className="min-h-dvh bg-[#F6F8FC] text-ink">
@@ -61,7 +64,7 @@ export default async function MatriculasPage({ searchParams }: { searchParams: S
           prefillRadicado={radicado}
           today={todayInBogota()}
           paymentOptions={paymentOptions}
-          initialMode={seccion === "pagos" ? "pay" : seccion === "expediente" || radicado ? "track" : undefined}
+          initialMode={seccion === "expediente" || radicado ? "track" : undefined}
         />
       </main>
 
